@@ -21,14 +21,14 @@ Pocket Gardens brings all of this information together in one place, making it e
 
 ### ✨ Features
 
-The following features represent existing functionality and core capabilities being developed for the platform.
+Pocket Gardens includes existing functionality alongside features being developed for the platform.
 
 - **Garden Discovery:** Explore neighborhood garden plots through an interactive map and view garden information.
 - **Garden Management:** Organize garden plot information and support tracking gardens throughout their lifecycle.
-- **Plant Library:** Browse and manage plant information associated with community gardens.
+- **Plant Library:** Maintain plant information associated with community gardens.
 - **People Management:** Provide administrative tools for viewing and searching people records, with additional functionality under development.
 - **Maintenance Tracking:** Record and manage garden maintenance activities.
-- **Member Authentication:** Support secure member access, with passwordless authentication planned for the MVP.
+- **Member Authentication:** Allow members to sign in securely using email links or a password.
 
 <!-- CONTRIBUTIONS -->
 
@@ -39,17 +39,23 @@ I've been interested in sustainability for a long time, and gardening has become
 As a volunteer software engineer, I work on full-stack features that help organizers manage people and garden information. My contributions so far include:
 
 - **People Directory:** Built a React and Mantine interface for viewing people records, with search and pagination to help administrators find and navigate information more easily.
-- **REST API:** Developed a Fastify endpoint using Prisma and PostgreSQL to retrieve people records, with Zod validation and admin authorization to ensure requests are validated and sensitive information is accessible only to administrators.
-- **Frontend Integration:** Connected the people directory to the backend API, using URL parameters to manage search and pagination and adding navigation links for individual person records.
-- **Automated Testing:** Created API tests using sample people records to verify that the endpoint returns the expected results, helping catch regressions as the application evolves.
+- **Person Detail:** Created a dedicated page for viewing contact information, assigned garden plots, and participation history, with pagination and error handling to support reliable access to individual records.
+- **REST API & Integration:** Developed Fastify endpoints using Prisma and PostgreSQL and integrated them with the frontend, using Zod validation and administrator authorization to provide secure access to people records.
+- **Automated Testing:** Wrote API tests using database fixtures to verify data retrieval, input validation, and access permissions, helping prevent regressions as the application evolves.
+- **Technical Documentation:** Expanded the project README and created system architecture and context diagrams to help contributors understand the technology stack, database structure, and how the application's components work together.
+- **Developer Tooling:** Implemented a local database seeding workflow using Prisma and existing test fixtures, simplifying development and testing without requiring Airtable credentials.
 
-**Merged Pull Request:** [#39 – Add Admin People List with Search](https://github.com/sfbrigade/pocket-gardens/pull/39)
+### Merged Pull Requests
+
+- [#39 – Add Admin People List with Search](https://github.com/sfbrigade/pocket-gardens/pull/39)
+- [#50 – Add Admin Person Detail Page](https://github.com/sfbrigade/pocket-gardens/pull/50)
+- [#59 – Update README with Project Details and Diagrams](https://github.com/sfbrigade/pocket-gardens/pull/59)
 
 <!-- TECH STACK -->
 
 ## 🛠️ Tech Stack
 
-| **Front-End** | **Back-End** |
+| **Frontend** | **Backend** |
 | :---: | :---: |
 | [![JavaScript][JavaScript.com]][JavaScript-url] | [![Node.js][Node.js.com]][Node.js-url] |
 | [![React][React.com]][React-url] | [![Fastify][Fastify.com]][Fastify-url] |
@@ -57,8 +63,9 @@ As a volunteer software engineer, I work on full-stack features that help organi
 | [![Mantine][Mantine.com]][Mantine-url] | [![PostgreSQL][PostgreSQL.com]][PostgreSQL-url] |
 | [![Vite][Vite.com]][Vite-url] | [![Zod][Zod.com]][Zod-url] |
 
-
 **Development & Infrastructure:** [Docker](https://www.docker.com/), [GitHub Actions](https://github.com/features/actions), [RustFS](https://rustfs.com/), [Airtable](https://www.airtable.com/)
+
+<!-- ARCHITECTURE -->
 
 ## 🏗️ Architecture
 
@@ -76,17 +83,41 @@ The context diagram illustrates how residents and administrators interact with P
 
 ### 🗄️ Database Schema
 
-Pocket Gardens uses PostgreSQL and Prisma to organize and store information about gardens, plants, volunteers, user accounts, and maintenance activities. The database contains 17 models that define how this information is stored and connected.
+Pocket Gardens uses PostgreSQL and Prisma to organize and store information about gardens, plants, volunteers, user accounts, and maintenance activities. The database contains 22 models that define how this information is stored and connected.
 
 For a closer look at the tables, fields, and relationships, see the [Prisma Schema](server/prisma/schema.prisma).
 
+<!-- GETTING STARTED -->
+
 ## 🚀 Getting Started
+
+### Authentication Setup
+
+Authentication uses Better Auth `1.7.25` under `/api/auth`, with the official React
+client and cookie sessions. Email links are the default for signup and login;
+passwords are optional. Existing users sign in without registering again.
+
+Configure `server/.env` using `server/example.env`. Before local startup,
+`npm run dev` runs `bin/setup-dev-env.mjs` to create the env files, generate a private
+persistent auth secret when needed, and copy only public `VITE_` settings into
+`client/.env`. Docker Compose uses this same development command. Production startup
+does not run this helper and requires an explicitly configured secret.
+
+- `BETTER_AUTH_SECRET`: a private random secret of at least 32 characters (for example, generate with `openssl rand -base64 32`). Production startup rejects the example placeholder.
+- `BASE_URL`: the public application origin without `/api`; use HTTPS in production.
+- `TRUSTED_PROXIES`: the actual trusted reverse proxy IP addresses/CIDRs; leave unset for direct connections.
+- `SMTP_ENABLED=true` and SMTP settings: required for registration and authentication mail. Local development can use Mailcatcher.
+- `VITE_FEATURE_REGISTRATION`: when not `true`, new signup requires a matching, unused invitation. Existing users can still request login links.
+
+See the [authentication reference](docs/authentication.md) for existing-account
+migration, deployment checks, password setup, sessions, and administrator access.
 
 ### One-time Setup
 
 1. On Github, "Fork" this git repo to your own account so that you have your own copy.
 
-   Read more about "forking" here:  
+   Read more about "forking" here:
+
    https://docs.github.com/en/free-pro-team@latest/github/getting-started-with-github/fork-a-repo
 
 2. Clone YOUR copy of the git repo to a "local" directory (on your computer), then change
@@ -126,15 +157,17 @@ For a closer look at the tables, fields, and relationships, see the [Prisma Sche
    ```
 
    This will log you in to the running server container, as if you were connecting to a different machine over the Internet.
+
    Once you're logged in, you will be in a new shell for the container where you can run the following command:
 
    ```
-   bin/create-admin.js Firstname Lastname email password
+   bin/create-admin.sh Firstname Lastname email
    ```
 
-   Put in your name and email address and a password. This will create a first admin user in the database.
+   Put in your name and email address; the bootstrap CLI prompts for a password and creates a verified administrator. Existing production administrators are preserved by migration and do not need to be recreated. To promote another verified user, use **Admin → Users → Edit Profile → Administrator access**.
 
 7. To stop the server, press CONTROL-C in the window with the running server.
+
    If it is successful, you will see something like this:
 
    ```
@@ -161,6 +194,26 @@ For a closer look at the tables, fields, and relationships, see the [Prisma Sche
 
 8. That's it! After all this setup is complete, the only command you need to run to get
    started again is the `docker compose up` command.
+
+<!-- DATABASE SEEDING -->
+
+## 🌾 Database Seeding
+
+To add sample data to your local database, run the following command after
+starting Docker Compose:
+
+```bash
+docker compose exec -e ALLOW_DB_SEED=true server npm run db:seed -w server
+```
+
+This uses the project's existing test fixtures to create sample users, people,
+plants, plots, maintenance records, and invitations without requiring Airtable
+credentials.
+
+Seeding is only available for local development. The command keeps existing administrator
+accounts and skips seeding if any of the other listed models already contain data.
+
+<!-- DEVELOPMENT TOOLS -->
 
 ## Development Tools
 
@@ -197,6 +250,8 @@ This project includes components with helpful developer tools, such as the follo
 
    Username and password are: storageadmin/storageadmin
 
+<!-- TESTING -->
+
 ## Testing
 
 This repo includes a Github Actions workflow for running server tests. To test locally, log in
@@ -204,6 +259,8 @@ to a running server container as describe above (`docker compose exec server bas
 `npm test`. The server tests use the Testcontainers library to automatically launch test databases and
 storage servers for testing- if tests terminate unexpectedly, you may have dangling/orphan containers
 running. Use `docker ps` to list and check running containers.
+
+<!-- SHELL COMMAND QUICK REFERENCE -->
 
 ## Shell Command Quick Reference
 
@@ -218,7 +275,8 @@ running. Use `docker ps` to list and check running containers.
       - For example: `/Users/myusername/Documents`
       - This is called an _absolute_ path
     - If the path _does not start_ with the separator, it means the path starts at the current _working directory_
-      - For example, if the current _working directory_ is: `/Users`  
+      - For example, if the current _working directory_ is: `/Users`
+
         then the same path as the previous example is: `myusername/Documents`
       - This is called a _relative_ path
     - A path can also start with any of the above special path symbols
@@ -253,6 +311,8 @@ running. Use `docker ps` to list and check running containers.
   ```
   touch filename.ext
   ```
+
+<!-- GIT COMMAND QUICK REFERENCE -->
 
 ## git Command Quick Reference
 
@@ -292,6 +352,8 @@ running. Use `docker ps` to list and check running containers.
   git pull
   ```
 
+<!-- DOCKER COMMAND QUICK REFERENCE -->
+
 ## Docker Command Quick Reference
 
 - To start all the containers:
@@ -324,6 +386,8 @@ running. Use `docker ps` to list and check running containers.
   docker compose build server
   ```
 
+<!-- WINDOWS DOCKER NOTES -->
+
 ## Windows Docker Notes
 
 - On some PC laptops, a hardware CPU feature called virtualization is disabled by default, which is required. To enable it, reboot your computer into its BIOS interface (typically by pressing a key like DELETE, ESC, or F1 during the boot process), and look for an option to enable it. It may be called something like _Intel Virtualization Technology_, _Intel VT_, _AMD-V_, or some similar variation.
@@ -332,14 +396,18 @@ running. Use `docker ps` to list and check running containers.
 
 - Install the Windows Subsystem for Linux (WSL) and make sure to check "Use WSL 2 instead of Hyper-V" when installing Docker Desktop for Windows.
 
-  https://learn.microsoft.com/en-us/windows/wsl/install  
+  https://learn.microsoft.com/en-us/windows/wsl/install
+
   https://docs.docker.com/desktop/install/windows-install/
 
 - Use Microsoft Terminal to open a command-line shell running in your WSL distribution (typically Ubuntu), and use the git command line to _clone this project into your Linux filesystem_. If you attempt to run this project in Docker from the Windows file system, performance will be degraded and file change detection will not work. Editors like VSCode can edit files in the Linux filesystem of WSL.
 
+<!-- LICENSE -->
+
 ## License
 
-Full Stack Starter  
+Full Stack Starter
+
 Copyright © 2025 SF Civic Tech
 
 This program is free software: you can redistribute it and/or modify
