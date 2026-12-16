@@ -1,8 +1,8 @@
 import { z } from 'zod';
 import { activities, requireMaintenanceManager } from '#lib/maintenance-policy.js';
-import { maintenanceFingerprint, transactionRolledBack } from '#lib/maintenance-save.js';
+import { maintenanceFingerprint } from '#lib/maintenance-save.js';
 import { ValidationError } from '#lib/validation-error.js';
-import { cleanupPhotoObjects } from '#lib/photos.js';
+import { cleanupFailedPhotoCopies, cleanupPhotoObjects } from '#lib/photos.js';
 import { changeMaintenancePhotos, cleanupMaintenancePhotos } from '#lib/maintenance-photos.js';
 import {
   findMaintenanceRecordById, formatMaintenanceRecord, hasMaintenanceContent,
@@ -64,7 +64,7 @@ export default async function (fastify) {
           return true;
         }, { timeout: 60000 });
       } catch (error) {
-        if (!callbackCompleted || transactionRolledBack(error)) await cleanupPhotoObjects(copied, request.log);
+        await cleanupFailedPhotoCopies(copied, request.log, { error, callbackCompleted });
         committed = Boolean(await recover());
         if (!committed) throw error;
       }

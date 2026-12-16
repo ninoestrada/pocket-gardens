@@ -9,6 +9,17 @@ export async function cleanupPhotoObjects (keys, log) {
   }
 }
 
+// Only delete copied objects when rollback is confirmed; ambiguous commit errors
+// can still leave committed records pointing at those copies.
+export async function cleanupFailedPhotoCopies (copied, log, { error, callbackCompleted }) {
+  const expired = error.code === 'P2028' && error.meta?.operation === 'commit' && Number.isFinite(error.meta?.timeout);
+  if (!callbackCompleted || error.code === 'P2034' || expired) {
+    await cleanupPhotoObjects(copied, log);
+  } else if (copied.length) {
+    log.warn({ err: error, copied }, 'Commit outcome is uncertain. Retaining photo objects.');
+  }
+}
+
 export async function attachPhoto ({ delegate, table, field = 'photos', data, filename, assetOptions, syncAsset = replaceAsset }) {
   const row = await delegate.create({ data: { ...data, file: filename } });
   await syncAsset({ table, id: row.id, attribute: 'file', previousFile: null, newFile: filename, field, ...assetOptions });
@@ -72,7 +83,7 @@ export async function syncPhotos ({
   }
   for (const row of removed) {
     if (row.file) {
-      await syncAsset({ table, id: row.id, attribute: 'file', previousFile: row.file, newFile: null, field });
+      await syncAsset({ table, id: row.id, attribute: 'file', previousFile: row.file, newFile: null, field, ...assetOptions });
     }
   }
 }

@@ -1,16 +1,18 @@
-import { Link, useLocation, useParams } from 'react-router';
+import { Link, useLocation, useNavigationType, useParams } from 'react-router';
 import { Alert, Anchor, Badge, Box, Button, Container, Flex, Group, Loader, Paper, Stack, Table, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { Head } from '@unhead/react';
-import { ChevronLeft } from 'lucide-react';
+import { ChevronLeft, Pencil } from 'lucide-react';
 import { validate as isUuid } from 'uuid';
 
 import Api from 'src/Api';
 import { plotStageColor, plotStageLabel, publicPlotPath } from 'src/plots';
 import { cleanPlantValue, plantDisplayTitle } from './admin-plants';
+import AdminPlantForm from './AdminPlantForm';
+import classes from './AdminPlantDetail.module.css';
 import { PlantDetailPhoto, PlantThumbnail } from './PlantPhoto';
 
-function ReferenceField ({ label, value, italic = false, first = false }) {
+function ReferenceField ({ label, value, italic = false }) {
   const cleaned = cleanPlantValue(value);
   return (
     <Flex
@@ -19,9 +21,9 @@ function ReferenceField ({ label, value, italic = false, first = false }) {
       align={{ xs: 'baseline' }}
       px='md'
       py='sm'
-      style={first ? undefined : { borderTop: '1px solid var(--mantine-color-default-border)' }}
+      className={classes.referenceRow}
     >
-      <Text component='dt' size='sm' fw={600} c='dimmed' w={{ xs: 160 }} style={{ flexShrink: 0 }}>
+      <Text component='dt' size='sm' fw={600} c='dimmed' w={{ xs: 160 }} className={classes.referenceLabel}>
         {label}
       </Text>
       <Text
@@ -30,7 +32,7 @@ function ReferenceField ({ label, value, italic = false, first = false }) {
         size={cleaned ? undefined : 'sm'}
         c={cleaned ? undefined : 'dimmed'}
         fs={cleaned ? (italic ? 'italic' : undefined) : 'italic'}
-        style={{ overflowWrap: 'anywhere' }}
+        className={classes.referenceValue}
       >
         {cleaned || 'Not recorded'}
       </Text>
@@ -38,9 +40,10 @@ function ReferenceField ({ label, value, italic = false, first = false }) {
   );
 }
 
-function AdminPlantDetail () {
+function AdminPlantDetail ({ edit = false }) {
   const { id } = useParams();
   const { state: plantListState } = useLocation();
+  const confirmation = useNavigationType() === 'REPLACE' && plantListState?.plantSaved;
   const backToLibrary = {
     pathname: '/admin/plants',
     search: typeof plantListState?.plantListQueryString === 'string' ? plantListState.plantListQueryString : '',
@@ -48,8 +51,10 @@ function AdminPlantDetail () {
   const validId = typeof id === 'string' && isUuid(id);
 
   const query = useQuery({
-    queryKey: ['admin-plants', 'detail', id],
+    queryKey: ['admin-plants', edit ? 'edit' : 'detail', id],
+    ...(edit && { gcTime: 0, staleTime: Infinity }),
     enabled: validId,
+    networkMode: 'always',
     retry: false,
     queryFn: async ({ signal }) => {
       const response = await Api.adminPlants.get(id, signal);
@@ -57,8 +62,10 @@ function AdminPlantDetail () {
     },
   });
 
-  const unavailable = !validId || [404, 422].includes(query.error?.response?.status);
-  const plant = query.data;
+  const status = query.error?.response?.status;
+  const unavailable = !validId || [404, 422].includes(status);
+  const plant = unavailable || [401, 403].includes(status) ? null : query.data;
+  if (edit && plant) return <AdminPlantForm key={id} plant={plant} />;
   const title = plant ? plantDisplayTitle(plant) : unavailable ? 'Plant Not Found' : 'Plant Library';
 
   let body;
@@ -69,20 +76,9 @@ function AdminPlantDetail () {
         <Text c='dimmed'>This plant record is unavailable or could not be found.</Text>
       </Box>
     );
-  } else if (query.isError) {
-    body = (
-      <Alert color='red' role='alert' mt='md' radius='md'>
-        <Group justify='space-between' gap='sm'>
-          <Text size='sm'>Unable to load plant record.</Text>
-          <Button variant='default' size='xs' radius='xl' disabled={query.isFetching} onClick={() => query.refetch()}>
-            Try again
-          </Button>
-        </Group>
-      </Alert>
-    );
   } else if (query.isPending) {
     body = <Group mt='md'><Loader aria-label='Loading plant' /></Group>;
-  } else {
+  } else if (plant) {
     const photos = plant.photos ?? [];
     const gardens = plant.gardens ?? [];
     const latinSubtitle = cleanPlantValue(plant.latinName);
@@ -90,25 +86,30 @@ function AdminPlantDetail () {
 
     body = (
       <>
-        <Group align='flex-start' gap='md' wrap='nowrap' mt='sm' mb='lg'>
+        <Group align='flex-start' gap='md' mt='sm' mb='lg'>
           <PlantThumbnail src={photos[0]?.url} alt='' size={56} />
-          <Box miw={0}>
-            <Title>{title}</Title>
+          <Box miw={0} flex='1 1 220px'>
+            <Title className={classes.title}>{title}</Title>
             {showLatinSubtitle && (
               <Text size='md' fs='italic' c='dimmed' mt={2}>
                 {latinSubtitle}
               </Text>
             )}
           </Box>
+          <Button component={Link} to='edit' state={{ plantListQueryString: backToLibrary.search }} radius='xl' leftSection={<Pencil size={16} aria-hidden='true' />}>
+            Edit plant
+          </Button>
         </Group>
 
         <Box mb='xl'>
           <Title order={2} size='h3' mb='xs'>Reference information</Title>
-          <Paper withBorder radius='lg' style={{ overflow: 'hidden' }}>
+          <Paper withBorder radius='lg' className={classes.card}>
             <Stack component='dl' gap={0} m={0}>
-              <ReferenceField label='Plant name' value={plant.plantName} first />
+              <ReferenceField label='Plant name' value={plant.plantName} />
               <ReferenceField label='Common name' value={plant.commonName} />
               <ReferenceField label='Scientific name' value={plant.latinName} italic />
+              <ReferenceField label='Characteristics' value={plant.characteristics} />
+              <ReferenceField label='General care instructions' value={plant.careInstructions} />
             </Stack>
           </Paper>
         </Box>
@@ -117,7 +118,7 @@ function AdminPlantDetail () {
           <Group align='baseline' gap='xs' mb='xs'>
             <Title order={2} size='h3'>Photos</Title>
             {photos.length > 0 && (
-              <Text size='sm' c='dimmed' style={{ fontVariantNumeric: 'tabular-nums' }}>{photos.length}</Text>
+              <Text size='sm' c='dimmed' className={classes.count}>{photos.length}</Text>
             )}
           </Group>
           {photos.length === 0
@@ -142,7 +143,7 @@ function AdminPlantDetail () {
         <Box>
           <Group align='baseline' gap='xs' mb='xs'>
             <Title order={2} size='h3'>Recorded gardens</Title>
-            <Text size='sm' c='dimmed' style={{ fontVariantNumeric: 'tabular-nums' }}>
+            <Text size='sm' c='dimmed' className={classes.count}>
               {gardens.length === 1 ? '1 garden' : `${gardens.length} gardens`}
             </Text>
           </Group>
@@ -153,10 +154,10 @@ function AdminPlantDetail () {
               </Paper>
               )
             : (
-              <Paper withBorder radius='lg' style={{ overflow: 'hidden' }}>
+              <Paper withBorder radius='lg' className={classes.card}>
                 <Table.ScrollContainer minWidth={560}>
                   <Table highlightOnHover verticalSpacing='sm' horizontalSpacing='md'>
-                    <Table.Thead bg='var(--garden-tint)' c='dimmed' style={{ whiteSpace: 'nowrap' }}>
+                    <Table.Thead bg='var(--garden-tint)' c='dimmed' className={classes.tableHead}>
                       <Table.Tr>
                         <Table.Th>Garden</Table.Th>
                         <Table.Th>Address</Table.Th>
@@ -219,6 +220,19 @@ function AdminPlantDetail () {
         >
           Back to Plant Library
         </Button>
+        {!edit && (confirmation === 'added' || confirmation === 'updated') && (
+          <Alert color='leaf' role='status' my='sm'>Plant {confirmation}.</Alert>
+        )}
+        {!unavailable && query.isError && (
+          <Alert color={plant ? 'yellow' : 'red'} role='alert' mt='md' radius='md'>
+            <Group justify='space-between' gap='sm'>
+              <Text size='sm'>{plant ? 'Unable to refresh plant details.' : 'Unable to load plant record.'}</Text>
+              <Button variant='default' size='xs' radius='xl' disabled={query.isFetching} onClick={() => query.refetch()}>
+                Try again
+              </Button>
+            </Group>
+          </Alert>
+        )}
         {body}
       </Container>
     </>

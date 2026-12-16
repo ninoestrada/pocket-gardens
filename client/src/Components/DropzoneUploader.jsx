@@ -6,7 +6,7 @@ import { v4 as uuid } from 'uuid';
 
 import uploadPhoto from '../upload-photo';
 
-function DropzoneUploader ({ className, children, disabled, id, maxFiles, multiple, onRemoved, onUploaded, deferred = false, onSelected, onStatusChange }) {
+function DropzoneUploader ({ className, children, disabled, id, maxFiles, multiple, networkMode, onQueued, onRemoved, onUploaded, deferred = false, onSelected, onStatusChange }) {
   const [statuses, statusList] = useListState([]);
   useEffect(() => { onStatusChange?.(statuses); }, [onStatusChange, statuses]);
   const [rejectedFiles, setRejectedFiles] = useState([]);
@@ -17,6 +17,7 @@ function DropzoneUploader ({ className, children, disabled, id, maxFiles, multip
   const previews = useRef(new Map());
   const mutation = useMutation({
     mutationFn: uploadPhoto,
+    networkMode,
     retry: false,
   });
 
@@ -64,6 +65,7 @@ function DropzoneUploader ({ className, children, disabled, id, maxFiles, multip
       previews.current.set(id, preview);
       return { id, file: Object.assign(file, { preview }), status: deferred ? 'selected' : 'pending', filename: null };
     });
+    onQueued?.(next);
     if (multiple) statusList.append(...next);
     else statusList.setState(next);
     if (deferred) onSelected?.(files[0]);
@@ -87,7 +89,7 @@ function DropzoneUploader ({ className, children, disabled, id, maxFiles, multip
     accept: { 'image/jpeg': [], 'image/png': [], 'image/webp': [], 'image/gif': [] },
     onDropAccepted,
     onDropRejected: setRejectedFiles,
-    disabled: disabled || (multiple ? statuses.length >= maxFiles : statuses.length > 0),
+    disabled: disabled || (multiple ? maxFiles !== undefined && statuses.length >= maxFiles : statuses.length > 0),
   });
 
   return (

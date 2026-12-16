@@ -2,11 +2,24 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 
 import { assetUrl } from '#lib/assets.js';
-import { syncPhotos } from '#lib/photos.js';
+import { cleanupFailedPhotoCopies, cleanupPhotoObjects, syncPhotos } from '#lib/photos.js';
 import { ExistingPhotoSchema, NewPhotoSchema, uniquePhotos } from '#lib/upload-policy.js';
 import { ValidationError } from '#lib/validation-error.js';
 
-const NameSchema = z.string().trim().min(1);
+const referenceFields = {
+  characteristics: z.string().nullable(),
+  careInstructions: z.string().nullable(),
+};
+
+function plantText (limit, message = 'Enter text or clear this field.') {
+  return z.string({ error: message }).trim().min(1, message)
+    .max(limit, 'Enter at most ' + limit + ' characters.')
+    .refine(value => !value.includes('\0'), 'Remove the invalid character.');
+}
+
+const plantName = plantText(200, 'Enter a plant name.');
+const otherName = plantText(200);
+const referenceText = plantText(10000);
 
 export const PlantPhotoSchema = z.strictObject({
   id: z.string().uuid(),
@@ -24,6 +37,8 @@ export const PlantSchema = z.object({
   numberPlanted: z.number().int().optional().nullable(),
   photos: z.array(PlantPhotoSchema),
 });
+
+export const PlantDetailSchema = PlantSchema.extend(referenceFields);
 
 export const AdminPlantGardenSchema = z.strictObject({
   plotId: z.string().uuid(),
@@ -44,31 +59,43 @@ export const AdminPlantSchema = z.strictObject({
 });
 
 export const AdminPlantDetailSchema = AdminPlantSchema.omit({ gardenCount: true }).extend({
+  ...referenceFields,
   gardens: z.array(AdminPlantGardenSchema),
 });
 
-export const PlantCreateFieldsSchema = z.strictObject({
-  plantName: NameSchema,
-  latinName: NameSchema.optional(),
-  commonName: NameSchema.optional(),
-  locations: NameSchema.optional(),
-  numberPlanted: z.number().int().nonnegative().optional(),
+const plantColumns = {
+  plantName,
+  latinName: otherName.optional(),
+  commonName: otherName.optional(),
+  characteristics: referenceText.optional(),
+  careInstructions: referenceText.optional(),
+};
+
+export const AdminPlantCreateSchema = z.strictObject({
+  ...plantColumns,
   photos: uniquePhotos(NewPhotoSchema).optional(),
 });
 
-export const PlantUpdateFieldsSchema = z.strictObject({
-  plantName: NameSchema.nullable().optional(),
-  latinName: NameSchema.nullable().optional(),
-  commonName: NameSchema.nullable().optional(),
-  locations: NameSchema.nullable().optional(),
-  numberPlanted: z.number().int().nonnegative().nullable().optional(),
+export const AdminPlantUpdateSchema = z.strictObject({
+  plantName: plantName.optional(),
+  latinName: otherName.nullish(),
+  commonName: otherName.nullish(),
+  characteristics: referenceText.nullish(),
+  careInstructions: referenceText.nullish(),
   photos: uniquePhotos(z.union([ExistingPhotoSchema, NewPhotoSchema])).optional(),
 }).refine((body) => Object.keys(body).length > 0, {
   message: 'At least one field is required',
   path: ['body'],
 });
 
-const NewPlantSchema = PlantCreateFieldsSchema.pick({ plantName: true, commonName: true, latinName: true });
+// Keep inline plant creation separate so garden and maintenance submissions
+// preserve their existing names-only contract.
+const inlineName = z.string().trim().min(1);
+const NewPlantSchema = z.strictObject({
+  plantName: inlineName,
+  latinName: inlineName.optional(),
+  commonName: inlineName.optional(),
+});
 
 export function plantEntrySchema (extraFields) {
   return z.strictObject({
@@ -97,14 +124,6 @@ export async function assertPlantsExist (tx, entries, message) {
   }
 }
 
-const PLANT_BODY_FIELDS = [
-  'plantName',
-  'latinName',
-  'commonName',
-  'locations',
-  'numberPlanted',
-];
-
 function isoDate (value) {
   if (value instanceof Date) return value.toISOString();
   return value ?? undefined;
@@ -117,16 +136,23 @@ function isoDate (value) {
 export function formatPlant (plant) {
   if (!plant) return plant;
   return {
-    id: plant.id,
+    ...formatPlantBase(plant),
     airtableId: plant.airtableId,
-    createdAt: isoDate(plant.createdAt),
-    plantName: plant.plantName,
-    latinName: plant.latinName,
-    commonName: plant.commonName,
     locations: plant.locations,
     numberPlanted: plant.numberPlanted,
-    photos: formatPlantPhotos(plant.photos),
   };
+}
+
+function formatReferenceFields (plant) {
+  return {
+    characteristics: plant.characteristics ?? null,
+    careInstructions: plant.careInstructions ?? null,
+  };
+}
+
+export function formatPlantDetail (plant) {
+  if (!plant) return plant;
+  return { ...formatPlant(plant), ...formatReferenceFields(plant) };
 }
 
 export const PLANT_PHOTOS_INCLUDE = {
@@ -161,7 +187,7 @@ export const ADMIN_PLANT_DETAIL_INCLUDE = {
   },
 };
 
-function formatAdminPlantBase (plant) {
+function formatPlantBase (plant) {
   return {
     id: plant.id,
     createdAt: isoDate(plant.createdAt),
@@ -175,7 +201,7 @@ function formatAdminPlantBase (plant) {
 export function formatAdminPlant (plant) {
   if (!plant) return plant;
   return {
-    ...formatAdminPlantBase(plant),
+    ...formatPlantBase(plant),
     gardenCount: plant._count?.plots ?? 0,
   };
 }
@@ -191,7 +217,8 @@ export function formatAdminPlantDetail (plant) {
   }));
 
   return {
-    ...formatAdminPlantBase(plant),
+    ...formatPlantBase(plant),
+    ...formatReferenceFields(plant),
     gardens,
   };
 }
@@ -207,16 +234,64 @@ function formatPlantPhotos (photos) {
 /**
  * Persist an ordered list of retained photo ids and new upload tokens.
  */
-export async function syncPlantPhotos (tx, plantId, photos) {
-  await syncPhotos({
-    delegate: tx.plantPhoto,
-    table: 'plant_photos',
-    field: 'photos',
-    parentFk: 'plantId',
-    parentId: plantId,
-    photos,
-    missingPhotoMessage: 'Photo does not belong to this plant',
-  });
+async function syncPlantPhotos (tx, plantId, photos, copied, removed) {
+  try {
+    await syncPhotos({
+      delegate: tx.plantPhoto,
+      table: 'plant_photos',
+      field: 'photos',
+      parentFk: 'plantId',
+      parentId: plantId,
+      photos,
+      missingPhotoMessage: 'Photo does not belong to this plant',
+      assetOptions: {
+        retainUpload: true,
+        onCopyTarget: key => copied.push(key),
+        onRemoveTarget: key => removed.push(key),
+      },
+    });
+  } catch (error) {
+    if (['NoSuchKey', 'NotFound'].includes(error.name)) {
+      throw new ValidationError('photos', 'This photo is missing. Reattach it or continue without a photo.');
+    }
+    throw error;
+  }
+}
+
+async function updatePlant (tx, id, body) {
+  const existing = await tx.plant.findUnique({ where: { id }, select: { plantName: true } });
+  if (!existing) return null;
+  const data = plantFieldsFromBody(body);
+  const name = plantName.safeParse(data.plantName ?? existing.plantName);
+  if (!name.success) throw new ValidationError('plantName', name.error.issues[0].message);
+  // A gallery-only edit has no scalar changes to trigger Prisma's @updatedAt.
+  if (!Object.keys(data).length) data.updatedAt = new Date();
+  return tx.plant.update({ where: { id }, data });
+}
+
+export async function savePlant (prisma, log, body, id) {
+  const copied = [];
+  const removed = [];
+  let callbackCompleted = false;
+  let record;
+  try {
+    record = await prisma.$transaction(async (tx) => {
+      const plant = id ? await updatePlant(tx, id, body) : await createPlant(tx, body);
+      if (!plant) return null;
+      if (body.photos !== undefined) await syncPlantPhotos(tx, plant.id, body.photos, copied, removed);
+      const saved = await findPlantById(tx, plant.id, ADMIN_PLANT_DETAIL_INCLUDE);
+      callbackCompleted = true;
+      return saved;
+    }, { timeout: 60000 });
+  } catch (error) {
+    await cleanupFailedPhotoCopies(copied, log, { error, callbackCompleted });
+    throw error;
+  }
+  if (record && body.photos) {
+    const staged = body.photos.flatMap(({ upload }) => upload ? ['_uploads/' + upload] : []);
+    await cleanupPhotoObjects([...staged, ...removed], log);
+  }
+  return record;
 }
 
 /**
@@ -238,9 +313,9 @@ export function createPlant (prisma, body) {
 /**
  * Pick writable Plant columns from a request body.
  */
-export function plantFieldsFromBody (body = {}) {
+function plantFieldsFromBody (body) {
   const data = {};
-  for (const key of PLANT_BODY_FIELDS) {
+  for (const key of Object.keys(plantColumns)) {
     if (body[key] !== undefined) data[key] = body[key];
   }
   return data;

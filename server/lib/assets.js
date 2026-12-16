@@ -13,7 +13,7 @@ export function assetUrl (table, id, attribute, file) {
   return key ? `/api/assets/${key}` : null;
 }
 
-export async function replaceAsset ({ table, id, attribute, previousFile, newFile, field, retainUpload = false, onCopyTarget }) {
+export async function replaceAsset ({ table, id, attribute, previousFile, newFile, field, retainUpload = false, onCopyTarget, onRemoveTarget }) {
   if (previousFile === newFile) return;
 
   if (newFile) {
@@ -31,5 +31,9 @@ export async function replaceAsset ({ table, id, attribute, previousFile, newFil
     if (!retainUpload) await s3.deleteObject(path.posix.join('_uploads', newFile));
   }
 
-  if (previousFile) await s3.deleteObject(assetKey(table, id, attribute, previousFile));
+  if (previousFile) {
+    const previousKey = assetKey(table, id, attribute, previousFile);
+    if (onRemoveTarget) onRemoveTarget(previousKey);
+    else await s3.deleteObject(previousKey);
+  }
 }
