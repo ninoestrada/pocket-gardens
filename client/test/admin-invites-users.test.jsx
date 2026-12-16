@@ -8,11 +8,17 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createHead, UnheadProvider } from '@unhead/react/client';
 
 import Api from '../src/Api';
+import { authContext } from '../src/AuthContext';
+import { profileKey } from '../src/auth-session';
 import AdminInvitesRoutes from '../src/Admin/Invites/AdminInvitesRoutes';
 import AdminUsersRoutes from '../src/Admin/Users/AdminUsersRoutes';
 
+const admin = { id: 'admin-1', firstName: 'Ada', lastName: 'Admin', email: 'ada@example.test', isAdmin: true, emailVerified: true };
+const member = { id: 'member-2', firstName: 'Ben', lastName: 'Gardener', email: 'ben@example.test', isAdmin: false, emailVerified: true };
+
 function renderAdmin (initialEntry) {
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  queryClient.setQueryData(profileKey(admin.id), admin);
   const user = userEvent.setup();
   let location;
   let navigate;
@@ -30,10 +36,12 @@ function renderAdmin (initialEntry) {
           <MantineProvider>
             <ModalsProvider>
               <TrackNavigation />
-              <Routes>
-                <Route path='/admin/invites/*' element={<AdminInvitesRoutes />} />
-                <Route path='/admin/users/*' element={<AdminUsersRoutes />} />
-              </Routes>
+              <authContext.Provider value={{ user: admin }}>
+                <Routes>
+                  <Route path='/admin/invites/*' element={<AdminInvitesRoutes />} />
+                  <Route path='/admin/users/*' element={<AdminUsersRoutes />} />
+                </Routes>
+              </authContext.Provider>
             </ModalsProvider>
           </MantineProvider>
         </QueryClientProvider>
@@ -169,4 +177,41 @@ it('resends and revokes invites via mutations without in-place cache mutation an
     expect(screen.queryByRole('cell', { name: 'Alice' })).toBeNull();
     expect(screen.queryByText('Unable to revoke invite.')).toBeNull();
   });
+});
+
+it.each(['users', 'invites'])('keeps %s pagination outside the table scroll container', async resource => {
+  vi.spyOn(Api[resource], 'index').mockResolvedValue({
+    data: [{ ...member, updatedAt: '2026-01-01T00:00:00Z' }],
+    headers: { link: `</api/${resource}?page=2>; rel="last"` },
+  });
+  renderAdmin(`/admin/${resource}?page=1`);
+  const page = await screen.findByRole('link', { name: '2' });
+  expect(page.getAttribute('href')).toBe(`/admin/${resource}?page=2`);
+  const scroller = screen.getByRole('table').closest('.mantine-TableScrollContainer-scrollContainer');
+  expect(scroller).toBeTruthy();
+  expect(scroller.contains(page)).toBe(false);
+});
+
+it.each([
+  { account: admin, title: 'My Account', notice: 'Your account has been updated!' },
+  { account: member, title: 'Edit Profile', notice: 'Profile updated!' },
+])('shows "$title" and updates the correct profile on /admin/users/$account.id', async ({ account, title, notice }) => {
+  const updated = { ...account, firstName: 'Updated' };
+  vi.spyOn(Api.users, 'get').mockResolvedValueOnce({ data: account }).mockResolvedValue({ data: updated });
+  vi.spyOn(Api.users, 'update').mockResolvedValue({ data: updated });
+  const { user, queryClient } = renderAdmin(`/admin/users/${account.id}`);
+
+  expect(await screen.findByRole('heading', { name: title })).toBeTruthy();
+  await waitFor(() => expect(document.title).toBe(title));
+  const editingSelf = account.id === admin.id;
+  expect(screen.queryByText('Sign-in options') !== null).toBe(editingSelf);
+  expect(screen.getByText('Administrator access')).toBeTruthy();
+
+  const firstName = screen.getByLabelText('First name');
+  await user.clear(firstName);
+  await user.type(firstName, updated.firstName);
+  await user.click(screen.getByRole('button', { name: 'Submit' }));
+  expect(await screen.findByText(notice)).toBeTruthy();
+  expect(Api.users.update).toHaveBeenCalledWith(account.id, expect.objectContaining({ firstName: updated.firstName }));
+  expect(queryClient.getQueryData(profileKey(admin.id))).toEqual(editingSelf ? updated : admin);
 });

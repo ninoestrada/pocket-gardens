@@ -8,7 +8,9 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 const mocks = vi.hoisted(() => ({ fetch: vi.fn(), profile: vi.fn() }));
 vi.mock('../src/auth-client', async () => {
   const { createAuthClient } = await import('better-auth/react');
-  return { authClient: createAuthClient({ baseURL: 'http://localhost/api/auth', fetchOptions: { customFetchImpl: mocks.fetch } }) };
+  const client = createAuthClient({ baseURL: 'http://localhost/api/auth', fetchOptions: { customFetchImpl: mocks.fetch } });
+  const { useSession, signIn, signOut, $store } = client;
+  return { authClient: { useSession, signIn, signOut, $store, hydrateSession: vi.fn(client.hydrateSession) } };
 });
 vi.mock('../src/Api', async () => {
   const { authClient } = await import('../src/auth-client');
@@ -24,6 +26,7 @@ import StaticContextProvider from '../src/StaticContextProvider';
 it('keeps logout final through failed refreshes and permits a new session for the same account', async () => {
   const profile = { id: 'member', firstName: 'Member', isAdmin: false };
   let session = { user: { id: profile.id }, session: { id: 'revoked-session' } };
+  const ssrSession = { user: { id: profile.id }, session: { id: 'revoked-session', userId: profile.id } };
   let unavailable = false;
   let failedRefreshes = 0;
   mocks.fetch.mockImplementation(async input => {
@@ -50,6 +53,9 @@ it('keeps logout final through failed refreshes and permits a new session for th
     if (unavailable) throw new Error('Profile service unavailable');
     return { status: 200, data: profile };
   });
+  // Seed the SDK once at browser startup (mirroring entry-client.jsx).
+  authClient.hydrateSession(ssrSession);
+
   function Controls () {
     const { user, signOut } = useAuthContext();
     return (
@@ -63,7 +69,7 @@ it('keeps logout final through failed refreshes and permits a new session for th
   }
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <StaticContextProvider value={{ authContext: { user: null } }}>
+    <StaticContextProvider value={{ authContext: { user: profile, session: ssrSession } }}>
       <MemoryRouter initialEntries={['/account']}>
         <QueryClientProvider client={queryClient}>
           <MantineProvider>
@@ -101,4 +107,5 @@ it('keeps logout final through failed refreshes and permits a new session for th
   await user.click(screen.getByRole('button', { name: 'Sign in again' }));
   await screen.findByText('Member');
   expect(authClient.$store.atoms.session.get().data.session.id).toBe('new-session');
+  expect(authClient.hydrateSession).toHaveBeenCalledTimes(1);
 });

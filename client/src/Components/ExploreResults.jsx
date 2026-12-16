@@ -1,8 +1,8 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useLayoutEffect, useRef, useState } from 'react';
 import { Alert, Box, Button, Group, SegmentedControl, Text, TextInput } from '@mantine/core';
 import { ChevronRight, Search } from 'lucide-react';
 import { Link } from 'react-router';
-import { MAX_EXPLORE_PAGE, MAX_SEARCH_LENGTH, readExploreSnapshot, saveExploreSnapshot } from '../explore';
+import { MAX_EXPLORE_PAGE, MAX_SEARCH_LENGTH, plainLinkClick, readExploreSnapshot, saveExploreSnapshot } from '../explore';
 import { EXPLORE_PAGE_SIZE } from '../plots';
 import GardenIdentity from './GardenIdentity';
 
@@ -107,19 +107,44 @@ export function ExploreResultStatus ({ search, area, page, results, unmapped, on
   );
 }
 
+const SCROLL_SAVE_DELAY_MS = 150;
+
 export function ExploreGardenList ({ plots, entryKey, active, plotLink, focusId, restoreFocus }) {
   const list = useRef(null);
+  const pendingScroll = useRef(null);
   const ready = Boolean(plots);
+
+  const cancelPendingScroll = useCallback(() => {
+    const pending = pendingScroll.current;
+    if (!pending) return;
+    clearTimeout(pending.timer);
+    pendingScroll.current = null;
+    return pending;
+  }, []);
+
+  const flushPendingScroll = useCallback(() => {
+    const pending = cancelPendingScroll();
+    if (pending) saveExploreSnapshot(entryKey, { scrollTop: pending.scrollTop });
+  }, [entryKey, cancelPendingScroll]);
+
   useLayoutEffect(() => {
-    if (active && ready) list.current.scrollTop = readExploreSnapshot(entryKey).scrollTop ?? 0;
-  }, [active, entryKey, ready]);
+    if (!active || !ready) return;
+    list.current.scrollTop = readExploreSnapshot(entryKey).scrollTop ?? 0;
+    window.addEventListener('pagehide', flushPendingScroll);
+    return () => {
+      window.removeEventListener('pagehide', flushPendingScroll);
+      flushPendingScroll();
+    };
+  }, [active, entryKey, ready, flushPendingScroll]);
+
+  function onScroll (event) {
+    if (!active || !ready) return;
+    pendingScroll.current ??= { timer: setTimeout(flushPendingScroll, SCROLL_SAVE_DELAY_MS) };
+    pendingScroll.current.scrollTop = event.currentTarget.scrollTop;
+  }
 
   return (
-    <Box
-      ref={list} className='explore-list' onScroll={(event) => {
-        if (active && ready) saveExploreSnapshot(entryKey, { scrollTop: event.currentTarget.scrollTop });
-      }}
-    >
+    <Box ref={list} className='explore-list' onScroll={onScroll}>
       {!!plots?.length && (
         <ul className='explore-gardens' role='list' aria-label='Gardens'>
           {plots.map((plot) => {
@@ -129,7 +154,10 @@ export function ExploreGardenList ({ plots, entryKey, active, plotLink, focusId,
                 <Link
                   ref={plot.id === focusId ? restoreFocus : undefined} {...link} data-explore-result={plot.id}
                   className='garden-result-card'
-                  onClick={(event) => link.onClick?.(event, { scrollTop: list.current.scrollTop, source: 'list' })}
+                  onClick={(event) => {
+                    if (link.onClick && plainLinkClick(event)) cancelPendingScroll();
+                    link.onClick?.(event, { scrollTop: list.current.scrollTop, source: 'list' });
+                  }}
                 >
                   <GardenIdentity plot={plot} />
                   <ChevronRight size={16} className='garden-chevron' aria-hidden='true' />
