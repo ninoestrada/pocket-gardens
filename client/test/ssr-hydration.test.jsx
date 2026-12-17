@@ -75,6 +75,16 @@ async function loadPage (url, { signedIn = false, state = null, ssr = true } = {
   expect(errors).not.toHaveBeenCalled();
 }
 
+it('serves the garden palette before Mantine sets a color scheme', async () => {
+  const { render } = await import('../src/entry-server');
+  const { html } = await render({ url: '/', urlData: () => '/' }, {}, { context: {} });
+  document.documentElement.removeAttribute('data-mantine-color-scheme');
+  document.getElementById('root').innerHTML = html;
+  const styles = window.getComputedStyle(document.documentElement);
+  expect(styles.getPropertyValue('--garden-ground')).toBe('#edefe9');
+  expect(styles.getPropertyValue('--mantine-color-anchor')).toBe('var(--garden-accent)');
+});
+
 it.each([
   ['/', false, 'Map ready'],
   ['/', true, 'Map ready'],

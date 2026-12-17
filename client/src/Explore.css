@@ -65,8 +65,8 @@
 }
 
 .explore-search-input input {
-  height: 44px;
-  min-height: 44px;
+  height: var(--garden-tap-compact);
+  min-height: var(--garden-tap-compact);
   padding-inline: 10px 4px;
   border-color: var(--garden-line-strong);
   border-radius: var(--mantine-radius-md) 0 0 var(--mantine-radius-md);
@@ -85,8 +85,8 @@
 }
 
 .explore-search .explore-search-submit {
-  height: 44px;
-  width: 44px;
+  height: var(--garden-tap-compact);
+  width: var(--garden-tap-compact);
   padding: 0;
   margin-inline-start: -1px;
   border-color: var(--garden-line-strong);
@@ -110,6 +110,7 @@
 }
 
 .explore-create, .garden-result-card {
+  text-decoration: none;
   display: flex;
   align-items: flex-start;
   gap: 12px;
@@ -141,10 +142,9 @@
   place-items: center;
   flex: 0 0 30px;
   height: 30px;
-  color: var(--garden-stage-potential);
-  background: #f0e8ce;
+  color: var(--garden-stage-potential-color);
+  background: var(--garden-stage-potential-bg);
   border-radius: var(--mantine-radius-sm);
-  font-size: 1.25rem;
 }
 
 .garden-chevron {
@@ -156,7 +156,6 @@
 
 .explore-create:hover, .garden-result-card:hover {
   background: var(--garden-tint);
-  text-decoration: none;
 }
 
 .explore-list {
@@ -237,20 +236,6 @@
   overflow-wrap: anywhere;
 }
 
-.garden-stage {
-  background: var(--garden-tint);
-  color: var(--garden-muted);
-  text-transform: none;
-  padding-inline: 8px;
-  height: 24px;
-  font-size: .75rem;
-  flex-shrink: 0;
-}
-
-.garden-stage[data-stage='active'] { background: var(--garden-accent-soft); color: var(--garden-accent-deep); }
-.garden-stage[data-stage='potential'] { background: #f0e8ce; color: #654f19; }
-.garden-stage[data-stage='preparing'] { background: #dce8ee; color: #244e68; }
-
 .garden-photo {
   display: grid;
   place-items: center;
@@ -275,28 +260,7 @@
   border-radius: 0;
 }
 
-.garden-leaf {
-  position: relative;
-  width: 19px;
-  height: 12px;
-  border: 1.7px solid currentColor;
-  border-radius: 90% 12% 90% 12%;
-  transform: rotate(-24deg);
-}
-
-.garden-leaf::after {
-  content: '';
-  position: absolute;
-  width: 70%;
-  height: 1.5px;
-  left: 1px;
-  top: 55%;
-  background: currentColor;
-  transform: rotate(-12deg);
-}
-
-.garden-photo[data-hero] .garden-leaf {
-  transform: rotate(-24deg) scale(1.45);
+.garden-photo[data-hero] > svg {
   opacity: .7;
 }
 
@@ -429,7 +393,7 @@
   flex: 1 1 auto;
 }
 
-@media (min-width: 60em) {
+@media (min-width: $mantine-breakpoint-md) {
   .explore-content {
     flex-direction: row;
   }
@@ -459,7 +423,7 @@
 }
 
 .garden-detail-toolbar .garden-toolbar-action {
-  min-width: 48px;
+  min-width: var(--garden-tap);
   padding-inline: 6px;
 }
 

@@ -80,8 +80,8 @@
 }
 
 .garden-placement {
-  width: 44px;
-  height: 44px;
+  width: var(--garden-tap-compact);
+  height: var(--garden-tap-compact);
   z-index: 2;
 }
 
@@ -147,7 +147,7 @@
   display: flex;
   align-items: center;
   gap: 3px;
-  min-height: 44px;
+  min-height: var(--garden-tap-compact);
   padding: 0 10px;
   font: inherit;
   font-weight: 600;
@@ -194,13 +194,14 @@
 }
 
 .explore-map-locate {
+  --ai-size: var(--garden-tap-compact);
   position: absolute;
   right: 10px;
   top: 10px;
 }
 
 .explore-map-frame .maplibregl-ctrl-top-right {
-  top: 50px;
+  top: calc(var(--garden-tap-compact) + 6px);
 }
 
 .explore-map-actions {
@@ -214,7 +215,7 @@
 .explore-map-area {
   flex: none;
   margin-inline-start: auto;
-  min-height: 44px;
+  min-height: var(--garden-tap-compact);
 }
 
 .explore-location-status, .map-status {
@@ -247,12 +248,12 @@
 }
 
 .garden-map-layout .maplibregl-ctrl-group button {
-  width: 44px;
-  height: 44px;
-  line-height: 44px;
+  width: var(--garden-tap-compact);
+  height: var(--garden-tap-compact);
+  line-height: var(--garden-tap-compact);
 }
 
-@media (width < 60em) {
+@media (width < $mantine-breakpoint-md) {
   /* Give the area button its own row so it cannot cover pins or attribution. */
   .explore-map-controls:has(.explore-map-area) {
     display: contents;
@@ -280,7 +281,7 @@
   }
 }
 
-@media (min-width: 60em) {
+@media (min-width: $mantine-breakpoint-md) {
   .garden-map-legend button {
     display: none;
   }
@@ -299,7 +300,7 @@
   max-width: min(260px, calc(100% - 76px));
 }
 
-@media (width < 60em) {
+@media (width < $mantine-breakpoint-md) {
   .garden-map-controls {
     position: static;
     order: 1;
@@ -358,4 +359,13 @@
 
 .garden-map-layout .maplibregl-ctrl-group button:disabled {
   opacity: .58;
+}
+
+/* MapLibre embeds dark SVGs for the zoom icons and supplies its own forced colors. */
+@media (forced-colors: none) {
+  .garden-map-layout .maplibregl-ctrl-group .maplibregl-ctrl-icon {
+    @mixin dark {
+      filter: invert(1);
+    }
+  }
 }

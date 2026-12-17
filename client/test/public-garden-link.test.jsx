@@ -1,6 +1,6 @@
 import { setSession } from './mock-auth-client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { act, cleanup, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { hydrateRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
@@ -107,6 +107,7 @@ it('opens a signed-out garden deep link in the full-height details panel', async
   const garden = within(await screen.findByRole('complementary', { name: 'Garden details' }));
 
   expect(await garden.findByRole('heading', { name: plot['Pocket Garden Name'] })).toBeTruthy();
+  expect(garden.getByRole('img', { name: 'No garden photo recorded yet' })).toBeTruthy();
   expect(garden.getByText(plot['Street Address'])).toBeTruthy();
   expect(garden.getByText(plot['Location Description'])).toBeTruthy();
   expect(garden.getByText(plot.gardenCareNote)).toBeTruthy();
@@ -127,6 +128,13 @@ it('opens a signed-out garden deep link in the full-height details panel', async
   expect(garden.getByRole('link', { name: 'About Pocket Gardens' }).getAttribute('href')).toBe('https://refuserefusesf.org/pocket-gardens');
   expect(garden.getByRole('link', { name: 'Volunteer' }).getAttribute('href')).toBe('https://refuserefusesf.org/volunteer');
   expect(garden.queryByRole('link', { name: 'Edit garden details' })).toBeNull();
+});
+
+it('distinguishes a failed garden photo from a missing one', async () => {
+  Api.plots.get.mockResolvedValue({ data: { ...plot, Photos: ['/broken.jpg'] } });
+  openGarden();
+  fireEvent.error(await screen.findByRole('img', { name: 'Reference photo of Oak Street Garden' }));
+  expect(screen.getByRole('img', { name: 'Garden photo unavailable' })).toBeTruthy();
 });
 
 it.each([
@@ -230,11 +238,14 @@ it.each(['AbortError', 'NotAllowedError'])('keeps the link selectable after shar
 });
 
 it('opens a one-garden sign from the public garden page and prints it on request', async () => {
+  const zeroMargins = /@page\s*\{\s*margin:\s*0;?\s*\}/;
   const print = vi.spyOn(window, 'print').mockImplementation(() => {});
   const user = openGarden('/plots/recGarden?tab=updates');
   const sign = await screen.findByRole('link', { name: 'Print sign' });
   expect(sign.getAttribute('href')).toBe(`/plots/${plot.id}/sign`);
+  expect(document.head.textContent).not.toMatch(zeroMargins);
   await user.click(sign);
+  await waitFor(() => expect(document.head.textContent).toMatch(zeroMargins));
 
   expect(await screen.findByRole('heading', { level: 1, name: plot['Pocket Garden Name'] })).toBeTruthy();
   expect(screen.getByText(plot['Street Address'])).toBeTruthy();
@@ -246,6 +257,7 @@ it('opens a one-garden sign from the public garden page and prints it on request
   await user.click(screen.getByRole('link', { name: 'Back to garden' }));
   expect(await screen.findByRole('tab', { name: 'History', selected: true })).toBeTruthy();
   expect(document.activeElement).toBe(screen.getByRole('link', { name: 'Print sign' }));
+  await waitFor(() => expect(document.head.textContent).not.toMatch(zeroMargins));
 });
 
 it('keeps the QR pattern stable across title, address, and incoming URL changes', async () => {

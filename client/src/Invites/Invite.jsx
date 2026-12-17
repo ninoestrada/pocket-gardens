@@ -1,12 +1,13 @@
 import { Link, useParams, useSearchParams } from 'react-router';
-import { Alert, Button, Container, Stack, Title } from '@mantine/core';
+import { Alert, Anchor, Button, Container, Stack, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
 import { useHead } from '@unhead/react';
 
 import Api from '../Api';
 import { useAuthContext } from '../AuthContext';
 import RegistrationForm from '../RegistrationForm';
-import { authPath, loginDestination } from '../LoginDestination';
+import { loginDestination } from '../LoginDestination';
+import LoginLink from '../LoginLink';
 import useRegistration from '../useRegistration';
 
 function Invite () {
@@ -46,7 +47,9 @@ function Invite () {
             </>
             )
           : <RegistrationForm onSubmitMutation={onSubmitMutation} initialEmail={invite.email} />)}
-        <Link to={user ? '/account' : authPath('/login', from)}>{user ? 'Back to your account' : 'Back to login'}</Link>
+        {user
+          ? <Anchor component={Link} w='fit-content' to='/account'>Back to your account</Anchor>
+          : <LoginLink from={from} />}
       </Stack>
     </Container>
   );

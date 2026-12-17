@@ -326,6 +326,14 @@ describe('verification and recovery branches', () => {
     expect(Api.auth.login).toHaveBeenCalledTimes(1);
   });
 
+  it('opens password recovery from the account with the profile email and return path', async () => {
+    setSession(profile);
+    const user = open('/account');
+    await user.click(await screen.findByRole('link', { name: 'Set or reset your password' }));
+    expect(screen.getByTestId('location').textContent).toBe('/passwords/forgot?from=%2Faccount');
+    expect(screen.getByLabelText('Email', { exact: true }).value).toBe(email);
+  });
+
   it('retains the email and return page when opening and leaving password recovery', async () => {
     const user = open(loginEntry);
     await user.type(screen.getByLabelText('Email', { exact: true }), email);
@@ -405,6 +413,15 @@ describe('verification and recovery branches', () => {
     expect(Api.passwords.update).not.toHaveBeenCalled();
     await user.click(screen.getByRole('link', { name: 'Request another?' }));
     expect(screen.getByTestId('location').textContent).toBe(`/passwords/forgot?from=${encodeURIComponent(from)}`);
+  });
+
+  it('offers another link to the same destination after a reset token is rejected', async () => {
+    Api.passwords.update.mockRejectedValueOnce({ _form: 'This link has expired.' });
+    const user = open(`/passwords/reset?token=expired&from=${encodeURIComponent(from)}`);
+    await user.type(screen.getByLabelText('New password'), 'new password{Enter}');
+    await screen.findByText('This link has expired.');
+    const recovery = screen.getByRole('link', { name: 'Request another?' });
+    expect(new URL(recovery.href).searchParams.get('from')).toBe(from);
   });
 
   it('reloads into password login with the intended destination after a successful reset', async () => {
@@ -597,11 +614,14 @@ describe('leaving a session', () => {
       Api.users.me.mockResolvedValue({ status: 204, data: null });
       return { data: { status: true } };
     });
-    const user = open('/invites/invitation-id');
+    const inviteEntry = `/invites/invitation-id?from=${encodeURIComponent(from)}`;
+    const user = open(inviteEntry);
+    expect((await screen.findByRole('link', { name: 'Back to your account' })).getAttribute('href')).toBe('/account');
     await user.click(await screen.findByRole('button', { name: 'Log out to accept invitation' }));
     expect(await screen.findByLabelText('Email', { exact: true })).toBeTruthy();
     expect(screen.getByLabelText('Email', { exact: true }).value).toBe(invitedEmail);
-    expect(screen.getByTestId('location').textContent).toBe('/invites/invitation-id');
+    expect(screen.getByTestId('location').textContent).toBe(inviteEntry);
+    expect(screen.getByRole('link', { name: 'Back to login' }).getAttribute('href')).toBe(loginEntry);
     expect(screen.queryByRole('link', { name: 'Test!' })).toBeNull();
     expect(Api.auth.logout).toHaveBeenCalledTimes(1);
   });
