@@ -31,6 +31,11 @@ Pocket Gardens uses [Better Auth](https://better-auth.com/) `1.7.25` under
 
 ## Sessions and access
 
+Better Auth stores roles in `User.role`. The API profile derives its `isAdmin`
+boolean from whether those roles include `admin`. Better Auth manages bans
+through `User.banned`, `banReason` and `banExpires`, optional credentials through
+`Account.password`, and magic links and password recovery through `Verification`.
+
 The official React client owns session observation through `useSession`. Sessions
 use cookies; `/api/users/me` supplies the application profile. SSR hydrates public
 session/profile fields without exposing session tokens. Account changes and logout
@@ -97,35 +102,13 @@ through email recovery. Reset and magic-link tokens are hashed before storage.
 Origin/CSRF checks, trusted proxy handling, and rate limits remain enabled; logs
 exclude usable authentication tokens. Forward `/api/...` unchanged to the backend.
 
-## Deployment and migration
+## Deployment
 
-1. Configure an HTTPS `BASE_URL`, a private `BETTER_AUTH_SECRET` of at least
-   32 characters, SMTP, and the actual `TRUSTED_PROXIES` addresses. Confirm that an
-   existing administrator can receive email before cutover.
-2. Back up the database and rehearse `20261116000000_better_auth` and
-   `20261118000000_verify_existing_accounts` on an isolated copy. Deploy the server
-   and client together. Startup applies pending migrations without resetting the
-   database; earlier migrations remain unchanged.
-3. Verify email delivery, existing-admin login, plot submission, invitations,
-   registration/verification, password recovery, profile editing, and logout.
-
-The migration preserves existing users and garden relationships, adds Better Auth
-records, and retains legacy columns for cutover validation. Legacy passwords, reset
-tokens, and sessions are not imported: users sign in again and replace old reset
-emails. Retained columns are not authentication authorities and do not synchronize
-new credentials back to the old implementation.
-
-The follow-up migration treats pre-Better Auth accounts as verified, so active
-existing users remain selectable as carers before their first new login. It
-identifies those accounts by the retained `hashedPassword` column, which the old
-schema required and new Better Auth signups leave null. Pending new signups remain
-unverified, and deactivated accounts remain banned. Verification status does not
-sign anyone in; existing users still request and confirm a magic link for access.
-
-An application-only rollback is therefore insufficient. Restore a compatible
-application/database pair while accounting for writes since backup. Investigate
-failed migrations before retrying; never reset a database containing user or garden
-data. See [Dokku deployment](dokku.md) for hosting commands.
+Configure an HTTPS `BASE_URL`, a private `BETTER_AUTH_SECRET` of at least 32
+characters, SMTP, and `TRUSTED_PROXIES` before deploying. Deploy the server and
+client together; startup runs `prisma migrate deploy` automatically. Back up the
+database before schema changes and see [Dokku deployment](dokku.md) for hosting
+commands.
 
 ## Validation
 
