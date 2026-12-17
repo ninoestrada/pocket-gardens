@@ -1,26 +1,32 @@
 import ReactDOMServer from 'react-dom/server';
-import { StaticRouter } from 'react-router';
+import { matchRoutes, StaticRouter } from 'react-router';
 import { createHead, UnheadProvider, renderSSRHead } from '@unhead/react/server';
 
-import { buildStaticContext } from './StaticContext';
-import StaticContextProvider from './StaticContextProvider';
-import { handleRedirects } from './AppRedirectsConfig';
+import { buildStaticContext, StaticContext } from './StaticContext';
+import { getAppRoutes } from './AppRoutes';
+import { isActiveAdmin } from './auth-session';
+import { authPath } from './LoginDestination';
 import App from './App';
 
+// StaticRouter cannot send HTTP redirects. Resolve parent guards before indexes.
+function serverRedirect (request, routes) {
+  const matches = matchRoutes(routes, request.urlData('path'));
+  for (const { route: { handle } } of matches ?? []) {
+    if (handle?.auth === 'user' && !request.user) return authPath('/login', request.url);
+    if (handle?.auth === 'admin' && !isActiveAdmin(request.user)) return '/';
+    if (handle?.redirectTo) return handle.redirectTo;
+  }
+}
+
 export async function render (request, reply, staticContext) {
-  const { url: location } = request;
-  const path = request.urlData('path');
-  const isRedirected = handleRedirects(request, location, path, (to, state) => {
-    if (state) {
-      reply.redirect(`${to}?${new URLSearchParams({ from: location }).toString()}`);
-    } else {
-      reply.redirect(to);
-    }
-    return true;
-  });
-  if (isRedirected) return undefined;
+  const context = buildStaticContext(staticContext.context);
+  const redirect = serverRedirect(request, getAppRoutes(context.env));
+  if (redirect) {
+    reply.redirect(redirect);
+    return;
+  }
   staticContext.context = {
-    ...buildStaticContext(staticContext.context),
+    ...context,
     authContext: {
       user: request.user?.toJSON() ?? null,
       session: request.authSession
@@ -33,13 +39,13 @@ export async function render (request, reply, staticContext) {
   };
   const head = createHead();
   const html = ReactDOMServer.renderToString(
-    <StaticContextProvider value={staticContext.context}>
+    <StaticContext value={staticContext.context}>
       <UnheadProvider value={head}>
-        <StaticRouter location={location}>
+        <StaticRouter location={request.url}>
           <App />
         </StaticRouter>
       </UnheadProvider>
-    </StaticContextProvider>
+    </StaticContext>
   );
   return { head: await renderSSRHead(head), html };
 }

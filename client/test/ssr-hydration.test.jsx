@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
-import { act, screen } from '@testing-library/react';
+import { act, screen, waitFor } from '@testing-library/react';
 import { createRoot, hydrateRoot } from 'react-dom/client';
 import { createAuthClient } from 'better-auth/react';
 
@@ -62,6 +62,7 @@ async function loadPage (url, { signedIn = false, state = null, ssr = true } = {
 
   if (ssr && import.meta.env.PROD) {
     expect(hydrateRoot).toHaveBeenCalledTimes(1);
+    expect(brand).toBeTruthy();
     expect(container.querySelector('.site-wordmark')).toBe(brand);
   } else {
     expect(createRoot).toHaveBeenCalledTimes(1);
@@ -80,14 +81,19 @@ it.each([
   ['/?view=list', false, 'No gardens recorded.'],
   ['/?view=list', true, 'No gardens recorded.'],
   ['/account', true, 'My Account'],
-  ['/admin/users', true, 'Manage Users'],
 ])('hydrates %s (signed in: %s) and renders client content', async (url, signedIn, content) => {
   await loadPage(url, { signedIn });
   expect(await screen.findByText(content)).toBeTruthy();
 });
 
+it('sets the admin title when the lazy routes mount after hydration', async () => {
+  await loadPage('/admin/users', { signedIn: true });
+  await screen.findByText('Manage Users');
+  await waitFor(() => expect(document.title).toBe('Manage Users - Runtime title'));
+});
+
 it('applies login history after hydration and preserves registration defaults', async () => {
-  await loadPage('/login', { state: loginState });
+  await loadPage('/login?from=%2Fadmin%2Fusers', { state: loginState });
   expect(screen.getByText(loginState.flash)).toBeTruthy();
   expect(screen.getByLabelText('Password', { exact: true })).toBeTruthy();
   expect(screen.getByLabelText('Email', { exact: true }).value).toBe(profile.email);
@@ -97,12 +103,16 @@ it('applies login history after hydration and preserves registration defaults', 
 
 it('redirects an already signed-in user directly to the destination saved in history', async () => {
   const replace = vi.spyOn(window.history, 'replaceState');
-  await loadPage('/login', { signedIn: true, state: loginState });
-  expect(replace.mock.calls.map(([, , url]) => url)).toEqual(['/login', '/account']);
+  const url = '/login?from=%2Fadmin%2Fusers';
+  await loadPage(url, { signedIn: true, state: loginState });
+  await waitFor(() => expect(document.title).toBe('My Account - Runtime title'));
+  expect(replace.mock.calls.map(([, , url]) => url)).toEqual([url, '/account']);
 });
 
 it('mounts an empty production preview root without hydration', async () => {
+  document.title = '';
   await loadPage('/login', { ssr: false });
+  await waitFor(() => expect(document.title).toBe('Log in - Runtime title'));
 });
 
 it('uses createRoot in development even with existing markup', async () => {

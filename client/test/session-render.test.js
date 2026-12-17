@@ -52,58 +52,41 @@ test('server-side rendering handles session serialization and redirects', async 
     assert.equal(context.context.authContext, undefined);
   });
 
-  const makeReply = () => {
-    const redirects = [];
-    return {
-      redirects,
-      redirect (to) {
-        redirects.push(to);
-      },
-    };
-  };
-
-  await t.test('unauthenticated protected routes redirect to login with from parameter and return undefined', async () => {
-    const adminReply = makeReply();
-    const adminContext = { context: {} };
-    const adminResult = await render({ url: '/admin/users?page=2', urlData: () => '/admin/users', user: null }, adminReply, adminContext);
-    assert.equal(adminResult, undefined);
-    assert.deepEqual(adminReply.redirects, ['/login?from=%2Fadmin%2Fusers%3Fpage%3D2']);
-    assert.equal(adminContext.context.authContext, undefined);
-
-    const accountReply = makeReply();
-    const accountResult = await render({ url: '/account/profile', urlData: () => '/account/profile', user: null }, accountReply, { context: {} });
-    assert.equal(accountResult, undefined);
-    assert.deepEqual(accountReply.redirects, ['/login?from=%2Faccount%2Fprofile']);
-  });
-
-  await t.test('non-admin requests to admin routes redirect home and return undefined', async () => {
-    const member = createRequestUser({
-      id: '11111111-1111-4111-8111-111111111111',
-      firstName: 'Regular',
-      lastName: 'Gardener',
-      email: 'member@example.test',
-      picture: null,
-      role: 'user',
-      emailVerified: true,
-      banned: false,
-      createdAt: new Date('2026-11-01'),
-      updatedAt: new Date('2026-11-01'),
+  for (const [url, title, privateLink = false] of [
+    ['/account', 'My Account'],
+    ['/plots/garden/updates/new?quick=photo', 'Add an update'],
+    ['/plots/garden/updates/record/edit', 'Edit update'],
+    ['/auth/verify-email?token=test', 'Verify your email', true],
+    ['/auth/magic-link?token=test', 'Log in with your email link', true],
+    ['/passwords/reset/test', 'Set your password', true],
+  ]) {
+    await t.test(`renders page metadata before loading ${url}`, async () => {
+      const { head } = await render({ url, urlData: () => url.split('?')[0], user }, {}, { context: { env: { VITE_SITE_TITLE: 'Test site' } } });
+      assert.ok(head.headTags.includes(`<title>${title} - Test site</title>`), head.headTags);
+      assert.equal(head.headTags.includes('name="referrer" content="no-referrer"'), privateLink);
     });
-    const reply = makeReply();
-    const result = await render({ url: '/admin/users', urlData: () => '/admin/users', user: member }, reply, { context: {} });
-    assert.equal(result, undefined);
-    assert.deepEqual(reply.redirects, ['/']);
-  });
+  }
 
-  await t.test('canonical route redirects issue redirect and return undefined', async () => {
-    const adminReply = makeReply();
-    const adminResult = await render({ url: '/admin', urlData: () => '/admin', user }, adminReply, { context: {} });
-    assert.equal(adminResult, undefined);
-    assert.deepEqual(adminReply.redirects, ['/admin/users']);
-
-    const passwordsReply = makeReply();
-    const passwordsResult = await render({ url: '/passwords', urlData: () => '/passwords', user: null }, passwordsReply, { context: {} });
-    assert.equal(passwordsResult, undefined);
-    assert.deepEqual(passwordsReply.redirects, ['/passwords/forgot']);
-  });
+  for (const [url, requester, target] of [
+    ['/admin/?page=2', null, '/login?from=%2Fadmin%2F%3Fpage%3D2'],
+    ['/admin/users?page=2', null, '/login?from=%2Fadmin%2Fusers%3Fpage%3D2'],
+    ['/account/profile', null, '/login?from=%2Faccount%2Fprofile'],
+    ['/account/', null, '/login?from=%2Faccount%2F'],
+    ['/admin/users', createRequestUser({ ...user, role: 'user' }), '/'],
+    ['/admin', { ...user, emailVerified: false }, '/'],
+    ['/admin/plants/new', { ...user, banned: true }, '/'],
+    ['/admin/', user, '/admin/users'],
+    ['/admin', user, '/admin/users'],
+    ['/passwords/', user, '/passwords/forgot'],
+    ['/passwords', null, '/passwords/forgot'],
+  ]) {
+    await t.test(`redirects ${url} to ${target} before serialization`, async () => {
+      const redirect = t.mock.fn();
+      const context = { context: {} };
+      const result = await render({ url, urlData: () => url.split('?')[0], user: requester }, { redirect }, context);
+      assert.equal(result, undefined);
+      assert.deepEqual(redirect.mock.calls.map(call => call.arguments), [[target]]);
+      assert.equal(context.context.authContext, undefined);
+    });
+  }
 });

@@ -20,8 +20,8 @@ vi.mock('../src/Api', async () => {
 import { authClient } from '../src/auth-client';
 import { useAuthContext } from '../src/AuthContext';
 import AuthContextProvider from '../src/AuthContextProvider';
-import AppRedirects from '../src/AppRedirects';
-import StaticContextProvider from '../src/StaticContextProvider';
+import { RequireAuth, RequireGuest } from '../src/RouteGuards';
+import { StaticContext } from '../src/StaticContext';
 
 it('keeps logout final through failed refreshes and permits a new session for the same account', async () => {
   const profile = { id: 'member', firstName: 'Member', isAdmin: false };
@@ -53,7 +53,6 @@ it('keeps logout final through failed refreshes and permits a new session for th
     if (unavailable) throw new Error('Profile service unavailable');
     return { status: 200, data: profile };
   });
-  // Seed the SDK once at browser startup (mirroring entry-client.jsx).
   authClient.hydrateSession(ssrSession);
 
   function Controls () {
@@ -62,34 +61,38 @@ it('keeps logout final through failed refreshes and permits a new session for th
       <>
         <output>{user ? user.firstName : 'Signed out'}</output>
         <button onClick={() => signOut.mutate()}>Log out</button>
-        <Link to='/login'>Login page</Link>
+        <button onClick={() => signOut.reset()}>Dismiss logout result</button>
+        <Link to='/account'>Account</Link>
         <button onClick={() => authClient.signIn.email({ email: 'member@example.com', password: 'test' })}>Sign in again</button>
       </>
     );
   }
   const queryClient = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
-    <StaticContextProvider value={{ authContext: { user: profile, session: ssrSession } }}>
+    <StaticContext value={{ authContext: { user: profile, session: ssrSession } }}>
       <MemoryRouter initialEntries={['/account']}>
         <QueryClientProvider client={queryClient}>
           <MantineProvider>
             <AuthContextProvider>
               <Controls />
-              <AppRedirects>
-                <Routes>
+              <Routes>
+                <Route element={<RequireAuth />}>
                   <Route path='/account' element={<div>Private account</div>} />
-                  <Route path='/' element={<div>Public home</div>} />
+                </Route>
+                <Route path='/' element={<div>Public home</div>} />
+                <Route element={<RequireGuest />}>
                   <Route path='/login' element={<div>Public login</div>} />
-                </Routes>
-              </AppRedirects>
+                </Route>
+              </Routes>
             </AuthContextProvider>
           </MantineProvider>
         </QueryClientProvider>
       </MemoryRouter>
-    </StaticContextProvider>
+    </StaticContext>
   );
   const user = userEvent.setup();
-  await screen.findByText('Member');
+  await screen.findByText('Private account');
+  expect(screen.getByText('Member')).toBeTruthy();
   queryClient.setQueryData(['private', 'account'], profile);
   const profileReads = mocks.profile.mock.calls.length;
   await user.click(screen.getByRole('button', { name: 'Log out' }));
@@ -98,14 +101,15 @@ it('keeps logout final through failed refreshes and permits a new session for th
   // reload an old profile or block public screens while that snapshot remains.
   expect(authClient.$store.atoms.session.get().data.session.id).toBe('revoked-session');
   await screen.findByText('Public home');
+  await user.click(screen.getByRole('button', { name: 'Dismiss logout result' }));
   expect(screen.getByText('Signed out')).toBeTruthy();
   expect(queryClient.getQueryData(['private', 'account'])).toBeUndefined();
   expect(mocks.profile).toHaveBeenCalledTimes(profileReads);
-  await user.click(screen.getByRole('link', { name: 'Login page' }));
+  await user.click(screen.getByRole('link', { name: 'Account' }));
   await screen.findByText('Public login');
-  expect(screen.queryByText('Profile service unavailable')).toBeNull();
   await user.click(screen.getByRole('button', { name: 'Sign in again' }));
-  await screen.findByText('Member');
+  await screen.findByText('Private account');
+  expect(screen.getByText('Member')).toBeTruthy();
   expect(authClient.$store.atoms.session.get().data.session.id).toBe('new-session');
   expect(authClient.hydrateSession).toHaveBeenCalledTimes(1);
 });

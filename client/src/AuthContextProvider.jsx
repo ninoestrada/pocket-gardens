@@ -1,48 +1,44 @@
-import { useEffect, useState } from 'react';
-import { useLocation, useNavigate } from 'react-router';
+import { useEffect, useMemo, useState, useTransition } from 'react';
+import { useNavigate } from 'react-router';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import Api from './Api';
 import { authClient } from './auth-client';
-import { authContext } from './AuthContext';
+import { AuthContext } from './AuthContext';
 import { useStaticContext } from './StaticContext';
 import { clearAccountQueries, profileKey } from './auth-session';
 
 function AuthContextProvider ({ children }) {
-  const staticContext = useStaticContext();
+  const { user: initialUser, session: initialSession } = useStaticContext().authContext ?? {};
   const queryClient = useQueryClient();
   const navigate = useNavigate();
-  const location = useLocation();
+  const [isNavigatingHome, startLogoutNavigation] = useTransition();
   const session = authClient.useSession();
-  const [signedOutSessionId, setSignedOutSessionId] = useState(null);
-  // A successful sign-out revokes this session even if the SDK retains its
-  // snapshot after a failed refresh. A newly issued session remains authoritative.
-  const signedOut = signedOutSessionId !== null && session.data?.session?.id === signedOutSessionId;
   const [sessionObserved, setSessionObserved] = useState(false);
-  useEffect(() => {
-    if (!session.isPending) setSessionObserved(true);
-  }, [session.isPending]);
-  // The SDK's server snapshot is pending. Retain the request's profile during
-  // SSR and initial hydration, then let useSession own the identity.
-  const identity = signedOut
-    ? null
-    : session.isPending && !session.error && !sessionObserved
-      ? staticContext.authContext?.user?.id ?? null
-      : session.data?.user?.id ?? null;
+  const [signedOutSessionId, setSignedOutSessionId] = useState(null);
+
+  // The SDK's server snapshot is pending. Until it settles, logout and the
+  // displayed profile must refer to the same session from the request.
+  const initial = !sessionObserved && session.isPending && !session.error;
+  const sessionId = (initial ? initialSession : session.data)?.session?.id ?? null;
+  // A failed refresh can leave the revoked session in the SDK's store.
+  const signedOut = signedOutSessionId !== null && signedOutSessionId === sessionId;
+  const identity = signedOut ? null : (initial ? initialUser : session.data?.user)?.id ?? null;
   const [observedIdentity, setObservedIdentity] = useState(identity);
   const changingIdentity = observedIdentity !== identity;
 
   useEffect(() => {
+    if (!session.isPending) setSessionObserved(true);
     if (changingIdentity) {
       clearAccountQueries(queryClient);
       setObservedIdentity(identity);
     }
-  }, [identity, changingIdentity, queryClient]);
+  }, [session.isPending, identity, changingIdentity, queryClient]);
 
   const profile = useQuery({
     queryKey: profileKey(identity),
     enabled: !!identity && !changingIdentity,
-    initialData: !sessionObserved && identity && identity === staticContext.authContext?.user?.id ? staticContext.authContext.user : undefined,
+    initialData: !sessionObserved && identity === initialUser?.id ? initialUser : undefined,
     queryFn: async ({ signal }) => {
       const response = await Api.users.me(signal);
       signal.throwIfAborted();
@@ -56,22 +52,31 @@ function AuthContextProvider ({ children }) {
       return response.data;
     },
   });
-  const signOut = useMutation({
+
+  const { mutate, reset, error: logoutError, context: logoutSessionId, isPending: logoutPending } = useMutation({
+    onMutate: () => sessionId,
     mutationFn: () => Api.auth.logout(),
-    onSuccess: (_, options) => {
-      setSignedOutSessionId(session.data?.session?.id ?? null);
-      clearAccountQueries(queryClient);
-      if (!options?.stayOnPage) navigate('/', { replace: true });
+    onSuccess: (_, options, revokedId) => {
+      setSignedOutSessionId(revokedId);
+      if (!options?.stayOnPage && (!sessionId || sessionId === revokedId)) {
+        startLogoutNavigation(() => navigate('/', { replace: true }));
+      }
     },
   });
-  useEffect(() => {
-    if (signOut.isSuccess && (signOut.variables?.stayOnPage || location.pathname === '/')) signOut.reset();
-  }, [signOut.isSuccess, signOut.variables, signOut.reset, location.pathname]);
+  const loggingOut = logoutPending && (!sessionId || logoutSessionId === sessionId);
+  const error = identity && logoutSessionId === sessionId ? logoutError : null;
+  const signOut = useMemo(() => ({
+    mutate, reset, error, isPending: loggingOut || isNavigatingHome,
+  }), [mutate, reset, error, loggingOut, isNavigatingHome]);
 
   const user = !changingIdentity && identity ? profile.data ?? null : null;
-  const isPending = signOut.isPending || signOut.isSuccess || changingIdentity || (session.isPending && !user) || (!!identity && profile.isPending);
+  const isPending = signOut.isPending || changingIdentity || (session.isPending && !signedOut && !user) || (!!identity && profile.isPending);
+  const { error: profileError, refetch: refetchProfile } = profile;
+  const value = useMemo(() => ({
+    user, isPending, profileError, refetchProfile, signOut,
+  }), [user, isPending, profileError, refetchProfile, signOut]);
 
-  return <authContext.Provider value={{ user, isPending, profileError: profile.error, refetchProfile: profile.refetch, signOut }}>{children}</authContext.Provider>;
+  return <AuthContext value={value}>{children}</AuthContext>;
 }
 
 export default AuthContextProvider;
