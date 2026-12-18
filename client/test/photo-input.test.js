@@ -3,7 +3,6 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { interact, setupPlotTests, waitFor } from './helpers/plot-harness.js';
 
-// Profile and gallery photo inputs keep their immediate-upload behavior.
 test('shared photo inputs upload immediately', async (t) => {
   const { dom, Api, mount, revokePreview } = await setupPlotTests(t);
   const filename = 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg';
@@ -18,12 +17,15 @@ test('shared photo inputs upload immediately', async (t) => {
     const view = await mount(t, { initialEntry: '/photo-input' });
     await view.upload();
     await waitFor(() => assert.equal(upload.mock.calls.length, 1));
+    assert.match(view.getByRole('status').textContent, /Uploading photo/);
     await interact(() => first.reject(new Error('Unavailable')));
     await waitFor(() => assert.match(view.container.textContent, /Photo upload failed/));
+    assert.doesNotMatch(view.container.textContent, /Uploading photo/);
     await view.click('Retry upload');
     await waitFor(() => assert.equal(upload.mock.calls.length, 2));
+    assert.match(view.getByRole('status').textContent, /Uploading photo/);
     await interact(() => retry.resolve());
-    await waitFor(() => assert.doesNotMatch(view.container.textContent, /Photo upload failed/));
+    await waitFor(() => assert.doesNotMatch(view.container.textContent, /Uploading photo|Photo upload failed/));
     const preview = view.container.querySelector('img').getAttribute('src');
     await view.click('Remove photo');
     assert.equal(view.container.querySelector('img'), null);
@@ -69,6 +71,9 @@ test('shared photo inputs upload immediately', async (t) => {
     await view.upload(new dom.window.File(['<svg/>'], 'unsafe.svg', { type: 'image/svg+xml' }));
     await waitFor(() => assert.match(view.container.textContent, /File type must be/));
     assert.equal(sign.mock.calls.length, 0);
+    await view.upload(new dom.window.File([], 'empty.jpg', { type: 'image/jpeg' }));
+    assert.equal(sign.mock.callCount(), 0);
+    assert.match(view.container.textContent, /File is smaller/);
     await view.upload(new dom.window.File([new Uint8Array(10 * 1024 * 1024 + 1)], 'large.jpg', { type: 'image/jpeg' }));
     await waitFor(() => assert.match(view.container.textContent, /File is larger/));
     assert.equal(sign.mock.calls.length, 0);

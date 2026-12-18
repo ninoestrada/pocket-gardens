@@ -9,6 +9,8 @@ export const beds = ['Tree well', 'Hell strip', 'Median', 'Raised bed', 'Neighbo
 export const soils = ['Sandy', 'Clay', 'Bedrock', 'Rocky / concrete', 'Loam', 'Not usable', 'Unknown'];
 export const sunLevels = ['Full sun', 'Partial sun', 'Shade', 'Unknown'];
 
+export const plotDraftKey = (account = 'anonymous') => `pocket-gardens:plot-draft:v2:${account}`;
+
 export function createPlotDraft () {
   return {
     submissionId: uuid(),
@@ -37,7 +39,7 @@ export function createPlotDraft () {
 }
 
 export function hasDraftContent (values) {
-  return !!(values.position || values.address || values.locator || values.name || values.photoWasSelected ||
+  return !!(values.position || values.address || values.locator || values.name || values.photo || values.photoWasSelected ||
     values.stage !== 'potential' || values.permissionStatus !== 'unknown' || values.permissionAdditionalNote || values.gardenCareNote || values.carers?.length || values.firstPlanted ||
     values.bedType || values.area !== '' || values.sunExposure || values.soilType || values.environmentalNotes || values.plants.length);
 }
