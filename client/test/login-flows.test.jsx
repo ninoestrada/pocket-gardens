@@ -10,13 +10,15 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { createHead, UnheadProvider } from '@unhead/react/client';
 
 import Api from '../src/Api';
-import { setSession } from './mock-auth-client';
+import uploadPhoto from '../src/upload-photo';
+import { refetchSession, setSession } from './mock-auth-client';
 import { StaticContext } from '../src/StaticContext';
 import { useAuthContext } from '../src/AuthContext';
 import AuthContextProvider from '../src/AuthContextProvider';
 import Header from '../src/Header';
 import AppRoutes from '../src/AppRoutes';
 
+vi.mock('../src/upload-photo', () => ({ default: vi.fn() }));
 vi.mock('../src/Home', () => ({ default: () => <div>Home destination</div> }));
 vi.mock('../src/Api', () => ({
   default: {
@@ -29,13 +31,13 @@ vi.mock('../src/Api', () => ({
       sendMagicLink: vi.fn(),
     },
     passwords: { reset: vi.fn(), update: vi.fn() },
-    users: { me: vi.fn(), get: vi.fn(), update: vi.fn() },
+    users: { get: vi.fn(), update: vi.fn() },
     invites: { get: vi.fn() },
   },
 }));
 
 const email = 'member@example.com';
-const profile = { id: 'member', firstName: 'Test', lastName: 'Member', email, isAdmin: false };
+const profile = { id: 'member', firstName: 'Test', lastName: 'Member', email, isAdmin: false, emailVerified: true, banned: false };
 const from = '/account?tab=profile#password';
 const loginEntry = `/login?from=${encodeURIComponent(from)}`;
 
@@ -44,7 +46,7 @@ function Location () {
   return <output data-testid='location'>{location.pathname}{location.search}{location.hash}</output>;
 }
 
-function open (entry = '/login', { initialAuth = { user: null }, observer } = {}) {
+function open (entry = '/login', { initialAuth = { session: null }, observer } = {}) {
   const queryClient = createQueryClient({ queries: { retry: false }, mutations: { retry: false } });
   render(
     <StaticContext value={{ authContext: initialAuth, env: { VITE_FEATURE_REGISTRATION: 'true' } }}>
@@ -70,8 +72,6 @@ function open (entry = '/login', { initialAuth = { user: null }, observer } = {}
 beforeEach(() => {
   vi.clearAllMocks();
   setSession(null);
-  Api.users.me.mockResolvedValue({ status: 200, data: profile });
-  Api.users.get.mockResolvedValue({ data: profile });
   Api.auth.login.mockImplementation(async () => { setSession(profile); return { data: { user: profile } }; });
   Api.auth.logout.mockImplementation(async () => { setSession(null); return { data: { status: true } }; });
   Api.auth.sendMagicLink.mockResolvedValue({ data: { status: true } });
@@ -163,43 +163,31 @@ describe('login choices', () => {
     expect(user.queryClient.getQueryData(['people', 'private-person'])).toBeUndefined();
   });
 
-  it('asks the SDK to confirm an expired session and preserves the protected destination', async () => {
+  it('handles an expired SDK session and preserves the protected destination', async () => {
     setSession(profile);
-    Api.users.me.mockResolvedValueOnce({ status: 204, data: null });
     open(from);
+    await act(async () => setSession(null));
     await screen.findByRole('button', { name: 'Email me a login link' });
     expect(new URL(screen.getByRole('link', { name: 'Forgot your password?' }).getAttribute('href'), 'http://app.test').searchParams.get('from')).toBe(from);
     expect(screen.queryByRole('link', { name: 'Test!' })).toBeNull();
   });
 
-  it('hides the previous profile while the new identity profile is pending or fails', async () => {
-    const previous = { ...profile, id: 'previous', firstName: 'Previous' };
-    setSession(previous);
-    Api.users.me.mockResolvedValue({ status: 200, data: previous });
-    Api.users.get.mockResolvedValueOnce({ data: previous });
+  it('retries a failed initial session read on a protected page', async () => {
+    setSession(null, { isPending: true });
     const user = open('/account');
-    await screen.findByRole('link', { name: 'Previous!' });
-    let rejectProfile;
-    Api.users.me.mockReturnValueOnce(new Promise((resolve, reject) => { rejectProfile = reject; }));
-    await act(async () => setSession(profile));
-    expect(screen.queryByRole('link', { name: 'Previous!' })).toBeNull();
     await screen.findByLabelText('Loading session');
-    await act(async () => rejectProfile(new Error('Profile unavailable')));
+    await act(async () => setSession(null, { error: new Error('Profile unavailable') }));
     await screen.findByText('Profile unavailable');
-    expect(screen.queryByRole('link', { name: 'Previous!' })).toBeNull();
-    expect(user.queryClient.getQueryData(['users', 'me', previous.id])).toBeUndefined();
-    Api.users.me.mockResolvedValue({ status: 200, data: profile });
+    refetchSession.mockImplementationOnce(async () => setSession(profile));
     await user.click(screen.getByRole('button', { name: 'Try again' }));
     await screen.findByRole('link', { name: 'Test!' });
   });
 
-  it('cancels private queries and an old profile response when the SDK changes identity', async () => {
-    const previous = { ...profile, id: 'previous', firstName: 'Previous', isAdmin: true };
-    let finishProfile;
+  it('cancels private queries when the current account loses administrator access', async () => {
+    const previous = { ...profile, isAdmin: true };
     setSession(previous);
-    Api.users.me.mockReturnValueOnce(new Promise(resolve => { finishProfile = resolve; }));
     const user = open('/auth/magic-link?token=test-token');
-    await waitFor(() => expect(Api.users.me).toHaveBeenCalled());
+    await screen.findByRole('link', { name: 'Admin' });
     user.queryClient.setQueryData(['users', previous.id], previous);
     user.queryClient.setQueryData(['plot-capabilities'], { canAssignCarers: true });
     user.queryClient.setQueryData(['plot-editor', previous.id, 'garden', true], { staffPermissionNotes: 'Staff only' });
@@ -217,19 +205,17 @@ describe('login choices', () => {
     await act(async () => setSession(profile));
     await screen.findByRole('link', { name: 'Test!' });
     await act(async () => {
-      finishProfile({ status: 200, data: previous });
       complete({ email: 'private@example.com' });
       completeGarden(publicGarden);
       await pending;
       await pendingGarden;
     });
-    expect(user.queryClient.getQueryData(['users', 'me', profile.id])).toEqual(profile);
     expect(user.queryClient.getQueryData(['users', previous.id])).toBeUndefined();
     expect(user.queryClient.getQueryData(['plot-capabilities'])).toBeUndefined();
     expect(user.queryClient.getQueryData(['plot-editor', previous.id, 'garden', true])).toBeUndefined();
     expect(user.queryClient.getQueryData(['plot', 'garden'])).toEqual(publicGarden);
     expect(user.queryClient.getQueryData(['people', 'private-person'])).toBeUndefined();
-    expect(screen.queryByRole('link', { name: 'Previous!' })).toBeNull();
+    expect(screen.queryByRole('link', { name: 'Admin' })).toBeNull();
   });
 
   it('navigates through native verification only after confirming a magic link', async () => {
@@ -382,12 +368,12 @@ describe('verification and recovery branches', () => {
   }
 
   it('keeps email confirmation available when a signed-in profile read fails', async () => {
-    setSession(profile);
-    Api.users.me.mockRejectedValueOnce(new Error('Profile service unavailable'));
-    open(`/auth/magic-link?error=INVALID_TOKEN&from=${encodeURIComponent(from)}`);
-    await waitFor(() => expect(Api.users.me).toHaveBeenCalled());
+    setSession(profile, { error: new Error('Profile service unavailable') });
+    const user = open(`/auth/magic-link?error=INVALID_TOKEN&from=${encodeURIComponent(from)}`);
     await screen.findByText('This link is invalid or has expired. Please request a new one.');
     expect(screen.queryByText('Profile service unavailable')).toBeNull();
+    await user.click(screen.getByRole('link', { name: 'Back to login' }));
+    await screen.findByRole('button', { name: 'Email me a login link' });
   });
 
   it('retains the destination when requesting another expired login link', async () => {
@@ -464,10 +450,9 @@ describe('initial session resolution', () => {
     ['changes account', { ...profile, id: 'other', firstName: 'Other' }],
   ])('uses the server profile until the SDK %s', async (_, next) => {
     setSession(null, { isPending: true });
-    const { queryClient } = open('/account', { initialAuth: { user: profile } });
+    const { queryClient } = open('/account', { initialAuth: { session: { user: profile, session: { id: 'session-member' } } } });
     expect(screen.getByRole('link', { name: 'Test!' })).toBeTruthy();
     queryClient.setQueryData(['private'], 'cached');
-    Api.users.me.mockResolvedValue({ status: next ? 200 : 204, data: next });
     await act(async () => setSession(next));
     await screen.findByRole('link', { name: next ? `${next.firstName}!` : 'Log in' });
     expect(queryClient.getQueryData(['private'])).toBe(next === profile ? 'cached' : undefined);
@@ -482,10 +467,9 @@ describe('session refresh across tabs', () => {
     { name: 'the account signs out', nextUser: null, clearCache: true },
     { name: 'the same account refreshes its profile', nextUser: { ...profile, id: 'previous', firstName: 'Updated' }, clearCache: false },
   ]) {
-    it(`${clearCache ? 'clears' : 'preserves'} cached data when focus returns and ${name}`, async () => {
+    it(`${clearCache ? 'clears' : 'preserves'} cached data when ${name}`, async () => {
       const previous = { ...profile, id: 'previous', firstName: 'Previous' };
       setSession(previous);
-      Api.users.me.mockResolvedValue({ status: 200, data: previous });
       const user = open('/');
       await screen.findByRole('link', { name: 'Previous!' });
       user.queryClient.setQueryData(['users', previous.id], previous);
@@ -497,10 +481,8 @@ describe('session refresh across tabs', () => {
         queryKey: ['people', 'private-person'],
         queryFn: () => new Promise(resolve => { complete = resolve; }),
       }).catch(() => {});
-      Api.users.me.mockResolvedValue({ status: nextUser ? 200 : 204, data: nextUser });
-      await act(async () => { setSession(nextUser); await user.queryClient.invalidateQueries({ queryKey: ['users', 'me', nextUser?.id] }); });
+      await act(async () => setSession(nextUser));
       await screen.findByRole('link', { name: nextUser ? `${nextUser.firstName}!` : 'Log in', exact: true });
-      expect(user.queryClient.getQueryData(['users', 'me', nextUser?.id]) ?? null).toEqual(nextUser);
       expect(user.queryClient.getQueryData(['users', previous.id])).toEqual(clearCache ? undefined : previous);
       expect(user.queryClient.getQueryData(['plot-capabilities'])).toEqual(clearCache ? undefined : { canAssignCarers: true });
       expect(user.queryClient.getQueryData(['people', 'private-person'])).toEqual(clearCache ? undefined : privatePerson);
@@ -512,22 +494,20 @@ describe('session refresh across tabs', () => {
 
 describe('leaving a session', () => {
   it('revokes the server session when logout precedes the first SDK snapshot', async () => {
-    const session = { user: { id: profile.id }, session: { id: 'server-session' } };
+    const session = { user: profile, session: { id: 'server-session' } };
     setSession(null, { isPending: true });
     Api.auth.logout.mockResolvedValueOnce({ data: { status: true } });
-    const user = open('/account', { initialAuth: { user: profile, session } });
+    const user = open('/account', { initialAuth: { session } });
     await user.click(screen.getByRole('button', { name: 'Log out' }));
     await screen.findByText('Home destination');
     expect(screen.getByRole('link', { name: 'Log in' })).toBeTruthy();
     await act(async () => setSession(profile, { data: session }));
     expect(screen.getByRole('link', { name: 'Log in' })).toBeTruthy();
-    expect(user.queryClient.getQueryData(['users', 'me', profile.id])).toBeUndefined();
   });
 
   it('keeps a newer session on its page when a previous logout finishes late', async () => {
     const logout = Promise.withResolvers();
     Api.auth.logout.mockReturnValueOnce(logout.promise);
-    Api.users.get.mockResolvedValue({ data: profile });
     setSession(profile);
     const user = open('/account');
     await screen.findByText('My Account');
@@ -544,22 +524,18 @@ describe('leaving a session', () => {
 
   for (const switchAccount of [false, true]) {
     it(`ignores an old profile save after ${switchAccount ? 'logging in as another account' : 'logging out'}`, async () => {
-      const previous = { ...profile, id: 'previous', firstName: 'Previous', picture: null, emailVerified: true };
+      const previous = { ...profile, id: 'previous', firstName: 'Previous', image: null, emailVerified: true };
       const current = { ...profile, id: 'current', firstName: 'Current' };
       setSession(previous);
-      Api.users.me.mockResolvedValue({ status: 200, data: previous });
-      Api.users.get.mockResolvedValue({ data: previous });
       let finishSave;
       const save = new Promise(resolve => { finishSave = resolve; });
       Api.users.update.mockReturnValue(save);
       Api.auth.logout.mockImplementation(async () => {
         setSession(null);
-        Api.users.me.mockResolvedValue({ status: 204, data: null });
         return { data: { status: true } };
       });
       Api.auth.login.mockImplementation(async () => {
         setSession(current);
-        Api.users.me.mockResolvedValue({ status: 200, data: current });
         return { data: current };
       });
       const user = open('/account');
@@ -576,44 +552,70 @@ describe('leaving a session', () => {
         await user.type(screen.getByLabelText('Password', { exact: true }), 'a long password{Enter}');
         await screen.findByRole('link', { name: 'Current!' });
       }
-      // A failed refresh must not leave the old mutation's identity in the UI.
-      Api.users.me.mockRejectedValue(new Error('Session profile refresh unavailable'));
       await act(async () => { finishSave({ data: { ...previous, firstName: 'PreviousEdited' } }); await save; });
-      expect(user.queryClient.getQueryData(['users', 'me', current.id]) ?? null).toEqual(switchAccount ? current : null);
+      expect(refetchSession).not.toHaveBeenCalled();
       expect(user.queryClient.getQueryData(['users', previous.id])).toBeUndefined();
       expect(screen.queryByRole('link', { name: 'PreviousEdited!' })).toBeNull();
     });
   }
 
-  it('updates the current profile and session after an ordinary profile save', async () => {
-    const current = { ...profile, picture: null, emailVerified: true };
+  it('refreshes the session for an uppercase self-edit without resubmitting a legacy avatar', async () => {
+    const current = { ...profile, id: '555740af-17e9-48a3-93b8-d5236dfd2c29', isAdmin: true, image: 'legacy.jpg' };
     const updated = { ...current, firstName: 'Updated' };
     setSession(current);
-    Api.users.me.mockResolvedValue({ status: 200, data: current });
-    Api.users.get.mockResolvedValue({ data: current });
-    Api.users.update.mockImplementation(async () => {
-      Api.users.me.mockResolvedValue({ status: 200, data: updated });
-      Api.users.get.mockResolvedValue({ data: updated });
-      return { data: updated };
-    });
-    const user = open('/account');
+    Api.users.update.mockResolvedValueOnce({ data: updated });
+    refetchSession.mockImplementationOnce(async () => setSession(updated));
+    const user = open(`/admin/users/${current.id.toUpperCase()}`);
     const firstName = await screen.findByLabelText('First name');
     await user.clear(firstName);
     await user.type(firstName, updated.firstName);
     await user.click(screen.getByRole('button', { name: 'Submit', exact: true }));
     expect(await screen.findByText('Your account has been updated!')).toBeTruthy();
     expect(await screen.findByRole('link', { name: 'Updated!' })).toBeTruthy();
-    expect(user.queryClient.getQueryData(['users', 'me', current.id])).toEqual(updated);
+    expect(refetchSession).toHaveBeenCalledTimes(1);
+    expect(Api.users.get).not.toHaveBeenCalled();
+    expect(Api.users.update).toHaveBeenCalledWith(current.id, { firstName: updated.firstName });
+  });
+
+  it('keeps the confirmed avatar and retries a failed session refresh without resaving', async () => {
+    setSession(profile);
+    const saved = { ...profile, image: `${crypto.randomUUID()}.jpg`, imageUrl: '/saved.jpg' };
+    const upload = Promise.withResolvers();
+    uploadPhoto.mockReturnValueOnce(upload.promise).mockResolvedValueOnce(saved.image);
+    const createObjectURL = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:preview');
+    const revokeObjectURL = vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {});
+    try {
+      Api.users.update.mockResolvedValueOnce({ data: saved });
+      refetchSession.mockImplementationOnce(async () => setSession(profile, { error: new Error('Offline') }));
+      const user = open('/account');
+      const submit = await screen.findByRole('button', { name: 'Submit' });
+      await user.upload(document.querySelector('input[type=file]'), new File(['photo'], 'photo.jpg', { type: 'image/jpeg' }));
+      await screen.findByText('Uploading photo…');
+      expect(submit.disabled).toBe(true);
+      await act(async () => upload.reject(new Error('Offline')));
+      const retry = await screen.findByRole('button', { name: 'Retry upload' });
+      expect(submit.disabled).toBe(true);
+      await user.click(retry);
+      await user.click(submit);
+      await screen.findByText(/Your changes are saved/);
+      expect(Api.users.update).toHaveBeenCalledWith(profile.id, { image: saved.image });
+      expect(screen.getByAltText('Uploaded photo').getAttribute('src')).toBe('/saved.jpg');
+      refetchSession.mockImplementationOnce(async () => setSession(saved));
+      await user.click(screen.getByRole('button', { name: 'Try again' }));
+      expect(screen.queryByText(/Your changes are saved/)).toBeNull();
+      expect(Api.users.update).toHaveBeenCalledTimes(1);
+    } finally {
+      createObjectURL.mockRestore();
+      revokeObjectURL.mockRestore();
+    }
   });
 
   it('uses the shared logout action to switch accounts without leaving an invitation', async () => {
     const invitedEmail = 'invited@example.com';
     setSession(profile);
-    Api.users.me.mockResolvedValue({ status: 200, data: profile });
     Api.invites.get.mockResolvedValue({ data: { email: invitedEmail } });
     Api.auth.logout.mockImplementationOnce(async () => {
       setSession(null);
-      Api.users.me.mockResolvedValue({ status: 204, data: null });
       return { data: { status: true } };
     });
     const inviteEntry = `/invites/invitation-id?from=${encodeURIComponent(from)}`;
@@ -630,7 +632,6 @@ describe('leaving a session', () => {
 
   it('keeps the current user signed in and limits a logout error to that session', async () => {
     setSession(profile);
-    Api.users.me.mockResolvedValue({ status: 200, data: profile });
     Api.auth.logout.mockRejectedValueOnce(new ApiError('Unable to log out. Please try again.'));
     const user = open('/account');
     await user.click(await screen.findByRole('button', { name: 'Log out' }));
@@ -644,10 +645,8 @@ describe('leaving a session', () => {
 
   it('clears cached private profiles on logout before another account can log in', async () => {
     setSession(profile);
-    Api.users.me.mockResolvedValue({ status: 200, data: profile });
     Api.auth.logout.mockImplementationOnce(async () => {
       setSession(null);
-      Api.users.me.mockResolvedValue({ status: 204, data: null });
       return { data: { status: true } };
     });
     const user = open('/account');

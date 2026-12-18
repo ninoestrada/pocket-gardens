@@ -2,9 +2,10 @@ import { betterAuth } from 'better-auth';
 import { prismaAdapter } from 'better-auth/adapters/prisma';
 import { getCurrentAdapter, runWithTransaction } from '@better-auth/core/context';
 import { APIError, createAuthMiddleware } from 'better-auth/api';
-import { admin } from 'better-auth/plugins';
+import { admin, customSession, openAPI } from 'better-auth/plugins';
 import { defaultAc, userAc } from 'better-auth/plugins/admin/access';
-import { UserRegisterSchema } from '#models/user.js';
+import { authDocsEnabled } from '#lib/auth-docs.js';
+import { formatUser, UserRegisterSchema } from '#models/user.js';
 import mailer from '#lib/mailer.js';
 import { magicRegistrationProfile, registrationMagicLink } from '#lib/auth-magic-registration.js';
 import { isInvitePersonAvailable, resolvePersonForVerifiedUser } from '#lib/person-account-linking.js';
@@ -112,7 +113,6 @@ export function createAuth (prisma, { baseURL = process.env.BASE_URL, secret = p
       additionalFields: {
         firstName: { type: 'string', required: true },
         lastName: { type: 'string', required: true },
-        picture: { type: 'string', required: false, input: false },
       },
     },
     emailAndPassword: {
@@ -160,11 +160,19 @@ export function createAuth (prisma, { baseURL = process.env.BASE_URL, secret = p
             throw new APIError('BAD_REQUEST', { message: 'Invitation is invalid or no longer available.' });
           }
         }
+        // The SDK merges hook results with the original body, including for duplicate signups.
+        delete ctx.body.image;
         return { context: { body: { ...ctx.body, name: `${firstName} ${lastName}` } } };
       }),
     },
     databaseHooks: {
       user: {
+        create: {
+          // Only the transactional profile route can attach a validated upload.
+          async before (user) {
+            return { data: { ...user, image: null } };
+          },
+        },
         update: {
           async before (data, ctx) {
             if (ctx?.path !== '/admin/set-role') return;
@@ -228,7 +236,11 @@ export function createAuth (prisma, { baseURL = process.env.BASE_URL, secret = p
           session: ['list', 'revoke'],
         }),
       },
-    })],
+    }), customSession(async ({ user, session }) => ({
+      // Fastify derives request permissions from the canonical role on this same endpoint.
+      user: { ...formatUser(user), role: user.role },
+      session: { id: session.id, userId: session.userId, expiresAt: session.expiresAt },
+    })), ...(authDocsEnabled() ? [openAPI({ disableDefaultReference: true })] : [])],
     rateLimit: { enabled: true, storage: 'database' },
   });
   return auth;
