@@ -8,15 +8,16 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useHead } from '@unhead/react';
 import { v4 as uuid } from 'uuid';
 
-import Api from '../Api';
-import { useAuthContext } from '../AuthContext';
-import { canAdministerPlots, publicPlotPath } from '../plots';
-import { exploreLinkOptions, exploreOrigin, returnToExplore } from '../explore';
-import uploadPhoto from '../upload-photo';
-import { isMapPosition } from '../map-location';
-import DraftRefreshGuard from '../Components/DraftRefreshGuard';
-import GardenMap from '../Components/GardenMap';
-import PhotoInput from '../Components/PhotoInput';
+import { errorMessage } from 'src/api-error';
+import Api from 'src/Api';
+import { useAuthContext } from 'src/AuthContext';
+import { canAdministerPlots, plotCapabilitiesOptions, plotQueryOptions, publicPlotPath } from 'src/plots';
+import { exploreLinkOptions, exploreOrigin, returnToExplore } from 'src/explore';
+import uploadPhoto from 'src/upload-photo';
+import { isMapPosition } from 'src/map-location';
+import DraftRefreshGuard from 'components/DraftRefreshGuard';
+import GardenMap from 'components/GardenMap';
+import PhotoInput from 'components/PhotoInput';
 import PlantPicker from './PlantPicker';
 import CarerPicker from './CarerPicker';
 import usePlotSuggestions from './usePlotSuggestions';
@@ -52,7 +53,7 @@ export default function PlotForm () {
   useEffect(() => () => uploadController.current?.abort(), []);
   const [photoReset, setPhotoReset] = useState(0);
   const [mapOpened, { open: openMap, close: closeMap }] = useDisclosure();
-  const capability = useQuery({ queryKey: ['plots', 'capabilities'], queryFn: ({ signal }) => Api.plots.capabilities(signal).then(({ data }) => data), enabled: mounted });
+  const capability = useQuery({ ...plotCapabilitiesOptions(), enabled: mounted });
   const form = useForm({
     name: 'plot-submission',
     mode: 'controlled',
@@ -91,8 +92,6 @@ export default function PlotForm () {
   }, [mounted, capability.data?.canCreatePlot, location.key]);
 
   const mutation = useMutation({
-    // A queued write could use another account's cookie after reconnecting.
-    networkMode: 'always',
     mutationFn: async ({ draft, attempt, file, staffPermissionNotes, checkSavedGarden }) => {
       if (checkSavedGarden) return Api.plots.getSubmission(draft.submissionId);
       let payload = attempt.payload;
@@ -112,7 +111,7 @@ export default function PlotForm () {
           payload = completed.payload;
         } catch (error) {
           if (controller.signal.aborted || error.name === 'AbortError') throw error;
-          const message = error.response?.data?.errors?.map(({ message }) => message).join(' ') || error.response?.data?.message || 'Photo upload failed. Try Create garden again, or remove the photo.';
+          const message = errorMessage(error, 'Photo upload failed. Try Create garden again, or remove the photo.');
           throw Object.assign(new Error(message), { photoUpload: message });
         } finally {
           if (uploadController.current === controller) uploadController.current = null;
@@ -122,7 +121,7 @@ export default function PlotForm () {
     },
     onSettled: () => { submitting.current = false; },
     onSuccess: ({ data }) => {
-      queryClient.setQueryData(['plot', data.id], data);
+      queryClient.setQueryData(plotQueryOptions(data.id).queryKey, data);
       queryClient.invalidateQueries({ queryKey: ['plots'] });
     },
   });
