@@ -1,8 +1,9 @@
 import { useState } from 'react';
-import { Button, Combobox, Group, Loader, Stack, Text, TextInput, useCombobox } from '@mantine/core';
+import { Button, Combobox, Group, Loader, ScrollArea, Stack, Text, TextInput, useCombobox } from '@mantine/core';
 import { useDebouncedValue } from '@mantine/hooks';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { carerDirectoryOptions } from './directory-queries';
+import classes from './CarerPicker.module.css';
 
 export default function CarerPicker ({ value, onChange, error, disabled, canAssign }) {
   const [search, setSearch] = useState('');
@@ -37,21 +38,23 @@ export default function CarerPicker ({ value, onChange, error, disabled, canAssi
           />
         </Combobox.Target>
         <Combobox.Dropdown hidden={!search.trim() || !canAssign}>
-          <Combobox.Options style={{ maxHeight: 'min(15rem, 40vh)', overflowY: 'auto' }}>
-            {matches.map(({ id, displayName, email }) => (
-              <Combobox.Option key={id} value={id}><Text size='sm'>{displayName}</Text>{email && <Text size='xs' c='dimmed'>{email}</Text>}</Combobox.Option>
-            ))}
-            {currentSearch && query.hasNextPage && <Combobox.Option value='__more__' disabled={query.isFetching}>Show more matches</Combobox.Option>}
-            {currentSearch && query.isError && <Combobox.Empty>Unable to search. <Button variant='subtle' size='compact-xs' onMouseDown={(event) => event.preventDefault()} onClick={() => query.refetch()}>Retry search</Button></Combobox.Empty>}
-            {query.isFetching && <Combobox.Empty>Searching registered users…</Combobox.Empty>}
-            {!query.isError && !query.isFetching && currentSearch && query.data && !matches.length && !query.hasNextPage && <Combobox.Empty>No other registered users found.</Combobox.Empty>}
+          <Combobox.Options>
+            <ScrollArea.Autosize mah='min(15rem, 40vh)' type='scroll'>
+              {matches.map(({ id, displayName, email }) => (
+                <Combobox.Option key={id} value={id}><Text size='sm'>{displayName}</Text>{email && <Text size='xs' c='dimmed'>{email}</Text>}</Combobox.Option>
+              ))}
+              {currentSearch && query.hasNextPage && <Combobox.Option value='__more__' disabled={query.isFetching}>Show more matches</Combobox.Option>}
+              {currentSearch && query.isError && <Combobox.Empty>Unable to search. <Button variant='subtle' size='compact-xs' onMouseDown={(event) => event.preventDefault()} onClick={() => query.refetch()}>Retry search</Button></Combobox.Empty>}
+              {query.isFetching && <Combobox.Empty>Searching registered users…</Combobox.Empty>}
+              {!query.isError && !query.isFetching && currentSearch && query.data && !matches.length && !query.hasNextPage && <Combobox.Empty>No other registered users found.</Combobox.Empty>}
+            </ScrollArea.Autosize>
           </Combobox.Options>
         </Combobox.Dropdown>
       </Combobox>
       {!canAssign && <Text c='dimmed' size='sm'>Sign in with a staff account to keep these carers, or remove them before creating the garden.</Text>}
       {value.map(({ userId, displayName }) => (
         <Group key={userId} justify='space-between' wrap='nowrap'>
-          <Text style={{ overflowWrap: 'anywhere' }}>{displayName}</Text>
+          <Text className={classes.carerName}>{displayName}</Text>
           <Button variant='subtle' size='compact-sm' disabled={disabled} aria-label={`Remove ${displayName}`} onClick={() => onChange(value.filter((carer) => carer.userId !== userId))}>Remove</Button>
         </Group>
       ))}

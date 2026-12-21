@@ -10,6 +10,7 @@ import { GardenStageBadge } from 'components/GardenIdentity';
 import { publicPlotPath } from 'src/plots';
 import { cleanPlantValue, plantDisplayTitle } from './admin-plants';
 import AdminPlantForm from './AdminPlantForm';
+import table from 'src/Admin/AdminTable.module.css';
 import classes from './AdminPlantDetail.module.css';
 import { PlantDetailPhoto, PlantThumbnail } from './PlantPhoto';
 
@@ -24,7 +25,7 @@ function ReferenceField ({ label, value, italic = false }) {
       py='sm'
       className={classes.referenceRow}
     >
-      <Text component='dt' size='sm' fw={600} c='dimmed' w={{ xs: 160 }} className={classes.referenceLabel}>
+      <Text component='dt' size='sm' fw={600} c='dimmed' w={{ xs: 160 }} flex='0 0 auto'>
         {label}
       </Text>
       <Text
@@ -96,7 +97,7 @@ function AdminPlantDetail ({ edit = false }) {
 
         <Box mb='xl'>
           <Title order={2} size='h3' mb='xs'>Reference information</Title>
-          <Paper withBorder radius='lg' className={classes.card}>
+          <Paper withBorder radius='lg' className={table.card}>
             <Stack component='dl' gap={0} m={0}>
               <ReferenceField label='Plant name' value={plant.plantName} />
               <ReferenceField label='Common name' value={plant.commonName} />
@@ -111,7 +112,7 @@ function AdminPlantDetail ({ edit = false }) {
           <Group align='baseline' gap='xs' mb='xs'>
             <Title order={2} size='h3'>Photos</Title>
             {photos.length > 0 && (
-              <Text size='sm' c='dimmed' className={classes.count}>{photos.length}</Text>
+              <Text size='sm' c='dimmed' className={table.count}>{photos.length}</Text>
             )}
           </Group>
           {photos.length === 0
@@ -136,7 +137,7 @@ function AdminPlantDetail ({ edit = false }) {
         <Box>
           <Group align='baseline' gap='xs' mb='xs'>
             <Title order={2} size='h3'>Recorded gardens</Title>
-            <Text size='sm' c='dimmed' className={classes.count}>
+            <Text size='sm' c='dimmed' className={table.count}>
               {gardens.length === 1 ? '1 garden' : `${gardens.length} gardens`}
             </Text>
           </Group>
@@ -147,10 +148,10 @@ function AdminPlantDetail ({ edit = false }) {
               </Paper>
               )
             : (
-              <Paper withBorder radius='lg' className={classes.card}>
+              <Paper withBorder radius='lg' className={table.card}>
                 <Table.ScrollContainer minWidth={560}>
                   <Table highlightOnHover verticalSpacing='sm' horizontalSpacing='md'>
-                    <Table.Thead bg='var(--garden-tint)' c='dimmed' className={classes.tableHead}>
+                    <Table.Thead bg='var(--garden-tint)' c='dimmed' className={table.noWrap}>
                       <Table.Tr>
                         <Table.Th>Garden</Table.Th>
                         <Table.Th>Address</Table.Th>
@@ -176,7 +177,7 @@ function AdminPlantDetail ({ edit = false }) {
                               <GardenStageBadge stage={garden.stage} />
                             </Table.Td>
                             <Table.Td>
-                              <Badge className='garden-planting-status' radius='xl' variant='light' color={garden.state === 'planned' ? 'blue' : 'leaf'}>
+                              <Badge radius='xl' variant='light' color={garden.state === 'planned' ? 'blue' : 'leaf'}>
                                 {garden.state === 'planned' ? 'Planned' : 'Current'}
                               </Badge>
                             </Table.Td>

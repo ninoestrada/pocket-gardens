@@ -6,6 +6,7 @@ import { useHead } from '@unhead/react';
 import { Plus, Search } from 'lucide-react';
 
 import AdminQueryStatus from 'src/Admin/AdminQueryStatus';
+import table from 'src/Admin/AdminTable.module.css';
 import { plantLibraryOptions } from './plant-queries';
 import OffsetPagination from 'src/Admin/OffsetPagination';
 import { useSearchDraft } from 'src/Admin/useSearchDraft';
@@ -89,10 +90,10 @@ function AdminPlantsList () {
 
       <AdminQueryStatus query={query} message='Unable to load Plant Library.' />
       {!query.isError && (
-        <Paper withBorder radius='lg' style={{ overflow: 'hidden' }}>
+        <Paper withBorder radius='lg' className={table.card}>
           <Table.ScrollContainer minWidth={600}>
             <Table highlightOnHover verticalSpacing='sm' horizontalSpacing='md'>
-              <Table.Thead bg='var(--garden-tint)' c='dimmed' style={{ whiteSpace: 'nowrap' }}>
+              <Table.Thead bg='var(--garden-tint)' c='dimmed' className={table.noWrap}>
                 <Table.Tr>
                   <Table.Th>Plant</Table.Th>
                   <Table.Th>Common name</Table.Th>
@@ -145,7 +146,7 @@ function AdminPlantsList () {
                           ? <Text component='span' fs='italic'>{latinName}</Text>
                           : <Text component='span' size='sm' c='dimmed' fs='italic'>Not recorded</Text>}
                       </Table.Td>
-                      <Table.Td style={{ fontVariantNumeric: 'tabular-nums', whiteSpace: 'nowrap' }}>
+                      <Table.Td className={`${table.count} ${table.noWrap}`}>
                         {plant.gardenCount === 1 ? '1 garden' : `${plant.gardenCount} gardens`}
                       </Table.Td>
                     </Table.Tr>

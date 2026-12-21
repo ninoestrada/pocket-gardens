@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useId, useState } from 'react';
-import { Alert, Button, Checkbox, Container, Group, Loader, Stack, Text, Textarea, TextInput, Title } from '@mantine/core';
+import { Alert, Button, Checkbox, Container, Group, Loader, Paper, Stack, Text, Textarea, TextInput, Title } from '@mantine/core';
 import { useForm } from '@mantine/form';
 import { modals } from '@mantine/modals';
 import { useMutation, useMutationState, useQuery, useQueryClient } from '@tanstack/react-query';
@@ -8,16 +8,20 @@ import { Link, useNavigate, useParams, useLocation, useSearchParams } from 'reac
 import { accountSignal } from 'src/auth-session';
 import Api from 'src/Api';
 import DraftRefreshGuard from 'components/DraftRefreshGuard';
+import { GardenId } from 'components/GardenIdentity';
 import { gardenReturnOptions } from 'src/explore';
 import { plotDetailQueries, plotDisplayName, plotQueryOptions, publicPlotPath } from 'src/plots';
 import MaintenancePhotos from './MaintenancePhotos';
 import MaintenancePlants from './MaintenancePlants';
 import { clearMaintenanceDraft, draftKey, readMaintenanceDraft, maintenanceError, maintenancePayload, newMaintenanceDraft, selectObservations, draftFromRecord, editMaintenancePayload, hasMaintenanceChanges } from './maintenance-draft';
 import { maintenanceHistoryOptions, maintenanceRecordOptions, useMaintenanceCapabilities } from './maintenance-queries';
+import actionButtonClasses from 'src/GardenFormButton.module.css';
+import forms from 'src/GardenForms.module.css';
+import classes from './MaintenanceForm.module.css';
 
 function ChoiceCard ({ value, disabled }) {
   return (
-    <Checkbox.Card value={value} disabled={disabled} className='garden-choice-card' radius='md' mih='var(--garden-tap)' px={10} py={6}>
+    <Checkbox.Card value={value} disabled={disabled} className={classes.choiceCard} radius='md' mih='var(--garden-tap)' px={10} py={6}>
       <Group component='span' wrap='nowrap' gap={8}>
         <Checkbox.Indicator component='span' aria-hidden='true' disabled={disabled} />
         <Text component='span' size='sm'>{value}</Text>
@@ -87,7 +91,7 @@ function UnavailableMaintenanceUpdate ({ updatesLink, storageKey, previousKey, c
             {draft.date && <Text>Visit date {draft.date}</Text>}
             {!!draft.activity.length && <Text>{draft.activity.join(', ')}</Text>}
             {!!draft.observations.length && <Text>{draft.observations.join(', ')}</Text>}
-            {draft.notes && <Text style={{ whiteSpace: 'pre-wrap' }}>{draft.notes}</Text>}
+            {draft.notes && <Text className={classes.notes}>{draft.notes}</Text>}
             {draft.plants.map((plant, index) => (
               <Text key={index}>{plant.label || plant.name || plant.newPlant?.plantName}{plant.quantity ? ` × ${plant.quantity}` : ''}</Text>
             ))}
@@ -282,7 +286,7 @@ function MaintenanceComposer ({ plotId, updatesLink, garden, capabilities, recor
           {saved.cleanupPending && <Alert color='yellow'>The edit is saved. Permanent photo erasure is pending and will be retried.</Alert>}
           <Text>{saved.activity.join(', ')}</Text>
           <Text>{saved.observations.join(', ')}</Text>
-          <Text style={{ whiteSpace: 'pre-wrap' }}>{saved.notes}</Text>
+          <Text className={classes.notes}>{saved.notes}</Text>
           <Text>{saved.photos?.length || 0} photos attached to this update.</Text>
           {saved.plants?.map((plant) => <Text key={plant.id || plant.plantId}>{plant.name}{plant.quantity == null ? '' : ` × ${plant.quantity}`}</Text>)}
           <Button component={Link} {...updatesLink}>Back to updates</Button>
@@ -307,16 +311,16 @@ function MaintenanceComposer ({ plotId, updatesLink, garden, capabilities, recor
   // dates. Apply the current date limit when selecting a new value.
   const dateUnchanged = editing && draft.date === draft.baseline.date;
   return (
-    <Container size='sm' py='md' className='garden-form'>
+    <Container size='sm' py='md' data-garden-form className={forms.form}>
       {refreshGuard}
       <form onSubmit={form.onSubmit(submit)}>
         <Stack>
           <Title order={1} size='h2'>{editing ? 'Edit update' : 'Add an update'}</Title>
-          <div className='garden-form-identity'>
+          <Paper p={14} radius='lg' bd='1px solid var(--garden-line)' bg='var(--garden-tint)' miw={0} className={forms.wrap}>
             <Text size='sm' c='dimmed'>Updating</Text>
             <Text fw={700}>{plotDisplayName(garden.data)}</Text>
-            <Text className='garden-id'>{plotId}</Text>
-          </div>
+            <GardenId>{plotId}</GardenId>
+          </Paper>
           {!eligible && <Alert>This garden is not accepting new updates.{draft.attempt && ' Retry the prior save to check whether it succeeded.'}</Alert>}
           {paused && <Text>This garden is paused. You can record observations, notes, and photos.</Text>}
           {hasPausedWork && (
@@ -330,7 +334,7 @@ function MaintenanceComposer ({ plotId, updatesLink, garden, capabilities, recor
           <TextInput type='date' label='When did this happen?' required={!editing || !!draft.baseline.date} max={dateUnchanged ? undefined : today} disabled={locked} {...form.getInputProps('date')} />
           {!quick && !paused && (
             <Checkbox.Group label='What did you do?' {...form.getInputProps('activity')}>
-              <div className='garden-choice-grid'>
+              <div className={classes.choiceGrid}>
                 {[...new Set([...capabilities.data.activities, ...draft.activity])].map((activity) => (
                   <ChoiceCard key={activity} value={activity} disabled={locked} />
                 ))}
@@ -340,7 +344,7 @@ function MaintenanceComposer ({ plotId, updatesLink, garden, capabilities, recor
           {!quick && !paused && (draft.activity.includes('Planted') || draft.plants.length > 0) && <MaintenancePlants plants={draft.plants} disabled={locked} onChange={(plants) => setFieldValue('plants', plants)} />}
           {!quick && (
             <Checkbox.Group label='What did you see?' value={draft.observations} disabled={locked} onChange={(observations) => setFieldValue('observations', (previous) => selectObservations(previous, observations))}>
-              <div className='garden-choice-grid'>
+              <div className={classes.choiceGrid}>
                 {capabilities.data.observations.map((observation) => <ChoiceCard key={observation} value={observation} disabled={locked} />)}
               </div>
             </Checkbox.Group>
@@ -351,7 +355,11 @@ function MaintenanceComposer ({ plotId, updatesLink, garden, capabilities, recor
           {!quick && <Textarea label='Anything to add?' disabled={locked} {...form.getInputProps('notes')} autosize minRows={3} />}
           {editing && conflicted && <Alert color='yellow'>Your draft has been preserved. <Button type='button' variant='subtle' loading={reloading} onClick={loadLatest}>Load latest update</Button></Alert>}
           {error && <Alert color='red' role='alert'>{error}{draft.attempt && !conflicted && <Text size='sm'>Retry sends the same attempted update. Review garden history if you no longer want to retry.</Text>}</Alert>}
-          <Group className='garden-form-actions'><Button type='submit' loading={saving} disabled={!canSubmit}>{draft.attempt ? 'Try again' : editing ? 'Save changes' : 'Add this update'}</Button><Button variant='subtle' disabled={saving} onClick={cancel}>Cancel</Button><Button variant='subtle' color='red' disabled={saving || !hasDraftContent} onClick={discard}>Discard local draft</Button></Group>
+          <Group className={forms.actions}>
+            <Button classNames={actionButtonClasses} type='submit' loading={saving} disabled={!canSubmit}>{draft.attempt ? 'Try again' : editing ? 'Save changes' : 'Add this update'}</Button>
+            <Button classNames={actionButtonClasses} variant='subtle' disabled={saving} onClick={cancel}>Cancel</Button>
+            <Button classNames={actionButtonClasses} variant='subtle' color='red' disabled={saving || !hasDraftContent} onClick={discard}>Discard local draft</Button>
+          </Group>
         </Stack>
       </form>
     </Container>
