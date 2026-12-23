@@ -4,6 +4,8 @@
   A community gardening platform helping San Francisco residents grow and care for urban green spaces.
   <br />
   <br />
+   <a href="https://pocket-gardens.sfcivictech.app">View Live Prototype</a>
+  ·
   <a href="https://github.com/sfbrigade/pocket-gardens/issues/new">Report Bug</a>
   ·
   <a href="https://github.com/sfbrigade/pocket-gardens/issues/new">Request Feature</a>
@@ -26,7 +28,7 @@ Pocket Gardens includes existing functionality alongside features being develope
 - **Garden Discovery:** Explore neighborhood garden plots through an interactive map and view garden information.
 - **Garden Management:** Organize garden plot information and support tracking gardens throughout their lifecycle.
 - **Plant Library:** Maintain plant information associated with community gardens.
-- **People Management:** Provide administrative tools for viewing and searching people records, with additional functionality under development.
+- **People Management:** Provide administrative tools for viewing, searching, and updating people records.
 - **Maintenance Tracking:** Record and manage garden maintenance activities.
 - **Member Authentication:** Allow members to register and sign in securely using passwordless email links.
 
@@ -40,8 +42,9 @@ As a volunteer software engineer, I work on full-stack features that help organi
 
 - **People Directory:** Built a React and Mantine interface for viewing people records, with search and pagination to help administrators find and navigate information more easily.
 - **Person Detail:** Created a dedicated page for viewing contact information, assigned garden plots, and participation history, with pagination and error handling to support reliable access to individual records.
-- **REST API & Integration:** Developed Fastify endpoints using Prisma and PostgreSQL and integrated them with the frontend, using Zod validation and administrator authorization to provide secure access to people records.
-- **Automated Testing:** Wrote API tests using database fixtures to verify data retrieval, input validation, and access permissions, helping prevent regressions as the application evolves.
+- **Person Management:** Developed a full-stack feature that allows administrators to update personal and contact information, home ZIP codes, and participation areas, with input validation, error handling, and automatic data refresh to keep people records accurate and up to date.
+- **REST API & Integration:** Developed Fastify endpoints using Prisma and PostgreSQL and integrated them with the frontend, using Zod validation and administrator authorization to provide secure access to people records. Used database transactions and row locking to prevent conflicting updates when multiple administrators edit the same record.
+- **Automated Testing:** Wrote API tests using database fixtures to verify data retrieval, input validation, and access permissions, helping prevent regressions as the application evolves. Added server and client tests covering record updates, simultaneous edits, and form behavior when navigating away or switching accounts.
 - **Technical Documentation:** Expanded the project README and created system architecture and context diagrams to help contributors understand the technology stack, database structure, and how the application's components work together.
 - **Developer Tooling:** Implemented a local database seeding workflow using Prisma and existing test fixtures, simplifying development and testing without requiring Airtable credentials.
 
@@ -50,6 +53,7 @@ As a volunteer software engineer, I work on full-stack features that help organi
 - [#39 – Add Admin People List with Search](https://github.com/sfbrigade/pocket-gardens/pull/39)
 - [#50 – Add Admin Person Detail Page](https://github.com/sfbrigade/pocket-gardens/pull/50)
 - [#59 – Update README with Project Details and Diagrams](https://github.com/sfbrigade/pocket-gardens/pull/59)
+- [#127 – Add Admin Person Editing](https://github.com/sfbrigade/pocket-gardens/pull/127)
 
 <!-- TECH STACK -->
 
