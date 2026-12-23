@@ -1,9 +1,9 @@
 import { z } from 'zod';
 
-import Base from './base.js';
-import { Prisma } from '#prisma/client.js';
+import { UploadFilenameSchema } from '#lib/upload-policy.js';
+import { assetUrl } from '#lib/assets.js';
 
-const UserAttributesSchema = z.object({
+export const UserRegisterSchema = z.object({
   firstName: z
     .string()
     .min(2, 'First name must be between 2 and 30 characters long')
@@ -12,17 +12,13 @@ const UserAttributesSchema = z.object({
     .string()
     .min(2, 'Last name must be between 2 and 30 characters long')
     .max(30, 'Last name must be between 2 and 30 characters long'),
-  email: z.string().email('Please enter a valid email address.'),
+  email: z.email('Please enter a valid email address.'),
 });
 
-const UserRegisterSchema = UserAttributesSchema.extend({
-  inviteId: z.string().uuid().optional(),
-});
-
-const UserResponseSchema = UserAttributesSchema.extend({
-  id: z.string().uuid(),
-  picture: z.string().nullable(),
-  pictureUrl: z.string().nullable(),
+export const UserResponseSchema = UserRegisterSchema.extend({
+  id: z.uuid(),
+  image: z.string().nullable(),
+  imageUrl: z.string().nullable(),
   isAdmin: z.boolean(),
   emailVerified: z.boolean(),
   createdAt: z.coerce.date(),
@@ -30,38 +26,49 @@ const UserResponseSchema = UserAttributesSchema.extend({
   banned: z.boolean(),
 });
 
-const UserUpdateSchema = UserAttributesSchema.pick({ firstName: true, lastName: true }).extend({
-  picture: z.string().nullable(),
-}).partial().strict();
+export const UserUpdateSchema = z.strictObject({
+  firstName: UserRegisterSchema.shape.firstName,
+  lastName: UserRegisterSchema.shape.lastName,
+  image: UploadFilenameSchema.nullable(),
+}).partial();
 
-export class User extends Base {
-  static RegisterSchema = UserRegisterSchema;
-  static ResponseSchema = UserResponseSchema;
-  static UpdateSchema = UserUpdateSchema;
-
-  constructor (data) {
-    super(Prisma.UserScalarFieldEnum, data);
-  }
-
-  get pictureUrl () {
-    return this.getAssetUrl('picture');
-  }
-
-  get isAdmin () {
-    return this.role?.split(',').includes('admin') ?? false;
-  }
-
-  get isActive () {
-    return this.emailVerified && !this.banned;
-  }
-
-  get canContribute () {
-    return this.isActive && (this.isAdmin || (this.role?.split(',').includes('user') ?? false));
-  }
-
-  toJSON () {
-    return UserResponseSchema.parse(this);
-  }
+function userRoles (data) {
+  return data.role?.split(',') ?? [];
 }
 
-export default User;
+function publicUserFields (data, roles) {
+  const { id, firstName, lastName, email, image, emailVerified, createdAt, updatedAt, banned } = data;
+  const imageUrl = assetUrl('users', id, 'image', image);
+  return {
+    id,
+    firstName,
+    lastName,
+    email,
+    image: imageUrl ? image : null,
+    imageUrl,
+    isAdmin: roles.includes('admin'),
+    emailVerified: Boolean(emailVerified),
+    createdAt,
+    updatedAt,
+    banned: Boolean(banned),
+  };
+}
+
+export function formatUser (data) {
+  return data ? publicUserFields(data, userRoles(data)) : null;
+}
+
+export function createRequestUser (data) {
+  if (!data) return null;
+  const roles = userRoles(data);
+  const formatted = publicUserFields(data, roles);
+  const isActive = formatted.emailVerified && !formatted.banned;
+  return {
+    ...formatted,
+    isActive,
+    canContribute: isActive && (formatted.isAdmin || roles.includes('user')),
+    toJSON () {
+      return UserResponseSchema.parse(formatted);
+    },
+  };
+}

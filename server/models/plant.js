@@ -1,19 +1,41 @@
 import crypto from 'node:crypto';
 import { z } from 'zod';
 
-import { runPhotoHandlers, syncPhotos } from '#lib/photos.js';
+import { assetUrl } from '#lib/assets.js';
+import { offsetPaginationFields } from '#lib/offset-pagination.js';
+import { cleanupFailedPhotoCopies, cleanupPhotoObjects, syncPhotos } from '#lib/photos.js';
 import { ExistingPhotoSchema, NewPhotoSchema, uniquePhotos } from '#lib/upload-policy.js';
-import PlantPhoto from '#models/plant-photo.js';
+import { ValidationError } from '#lib/validation-error.js';
 
-const NameSchema = z.string().trim().min(1);
+const referenceFields = {
+  characteristics: z.string().nullable(),
+  careInstructions: z.string().nullable(),
+};
+
+function plantText (limit, message = 'Enter text or clear this field.') {
+  return z.string({ error: message }).trim().min(1, message)
+    .max(limit, 'Enter at most ' + limit + ' characters.')
+    .refine(value => !value.includes('\0'), 'Remove the invalid character.');
+}
+
+const plantName = plantText(200, 'Enter a plant name.');
+const otherName = plantText(200);
+const referenceText = plantText(10000);
 
 export const PlantPhotoSchema = z.strictObject({
-  id: z.string().uuid(),
+  id: z.uuid(),
   url: z.string(),
 });
 
+export const PLANT_PAGINATION_LIMITS = { maxOffset: 2147483647 };
+
+export const PlantListQuerySchema = z.strictObject({
+  ...offsetPaginationFields(PLANT_PAGINATION_LIMITS),
+  search: z.string().trim().min(1).max(200).refine((value) => !value.includes('\0'), 'Invalid search text').optional(),
+});
+
 export const PlantSchema = z.object({
-  id: z.string().uuid(),
+  id: z.uuid(),
   airtableId: z.string(),
   createdAt: z.string(),
   plantName: z.string().optional().nullable(),
@@ -24,34 +46,91 @@ export const PlantSchema = z.object({
   photos: z.array(PlantPhotoSchema),
 });
 
-export const PlantCreateFieldsSchema = z.strictObject({
-  plantName: NameSchema,
-  latinName: NameSchema.optional(),
-  commonName: NameSchema.optional(),
-  locations: NameSchema.optional(),
-  numberPlanted: z.number().int().nonnegative().optional(),
+export const PlantDetailSchema = PlantSchema.extend(referenceFields);
+
+export const AdminPlantGardenSchema = z.strictObject({
+  plotId: z.uuid(),
+  name: z.string().nullable(),
+  streetAddress: z.string().nullable(),
+  stage: z.string().nullable(),
+  state: z.enum(['planned', 'current']),
+});
+
+export const AdminPlantSchema = z.strictObject({
+  id: z.uuid(),
+  createdAt: z.string(),
+  plantName: z.string().nullable(),
+  latinName: z.string().nullable(),
+  commonName: z.string().nullable(),
+  photos: z.array(PlantPhotoSchema),
+  gardenCount: z.number().int().nonnegative(),
+});
+
+export const AdminPlantDetailSchema = AdminPlantSchema.omit({ gardenCount: true }).extend({
+  ...referenceFields,
+  gardens: z.array(AdminPlantGardenSchema),
+});
+
+const plantColumns = {
+  plantName,
+  latinName: otherName.optional(),
+  commonName: otherName.optional(),
+  characteristics: referenceText.optional(),
+  careInstructions: referenceText.optional(),
+};
+
+export const AdminPlantCreateSchema = z.strictObject({
+  ...plantColumns,
   photos: uniquePhotos(NewPhotoSchema).optional(),
 });
 
-export const PlantUpdateFieldsSchema = z.strictObject({
-  plantName: NameSchema.nullable().optional(),
-  latinName: NameSchema.nullable().optional(),
-  commonName: NameSchema.nullable().optional(),
-  locations: NameSchema.nullable().optional(),
-  numberPlanted: z.number().int().nonnegative().nullable().optional(),
+export const AdminPlantUpdateSchema = z.strictObject({
+  plantName: plantName.optional(),
+  latinName: otherName.nullish(),
+  commonName: otherName.nullish(),
+  characteristics: referenceText.nullish(),
+  careInstructions: referenceText.nullish(),
   photos: uniquePhotos(z.union([ExistingPhotoSchema, NewPhotoSchema])).optional(),
 }).refine((body) => Object.keys(body).length > 0, {
   message: 'At least one field is required',
   path: ['body'],
 });
 
-const PLANT_BODY_FIELDS = [
-  'plantName',
-  'latinName',
-  'commonName',
-  'locations',
-  'numberPlanted',
-];
+// Keep inline plant creation separate so garden and maintenance submissions
+// preserve their existing names-only contract.
+const inlineName = z.string().trim().min(1);
+const NewPlantSchema = z.strictObject({
+  plantName: inlineName,
+  latinName: inlineName.optional(),
+  commonName: inlineName.optional(),
+});
+
+export function plantEntrySchema (extraFields) {
+  return z.strictObject({
+    plantId: z.uuid().optional(),
+    newPlant: NewPlantSchema.optional(),
+    ...extraFields,
+  }).refine(({ plantId, newPlant }) => !!plantId !== !!newPlant, 'Select an existing plant or explicitly add a new plant');
+}
+
+export function distinctPlantEntries (schema, message = 'Duplicate plant') {
+  return z.array(schema).superRefine((entries, ctx) => {
+    const seen = new Set();
+    entries.forEach((entry, index) => {
+      // Imported maintenance rows can refer to the same plant in different slots.
+      const key = entry.id ? `row:${entry.id}` : entry.plantId ?? JSON.stringify(entry.newPlant);
+      if (seen.has(key)) ctx.addIssue({ code: 'custom', path: [index], message });
+      seen.add(key);
+    });
+  });
+}
+
+export async function assertPlantsExist (tx, entries, message) {
+  const ids = [...new Set(entries.flatMap(({ plantId }) => plantId ? [plantId] : []))];
+  if (ids.length && await tx.plant.count({ where: { id: { in: ids } } }) !== ids.length) {
+    throw new ValidationError('plants', message);
+  }
+}
 
 function isoDate (value) {
   if (value instanceof Date) return value.toISOString();
@@ -65,26 +144,97 @@ function isoDate (value) {
 export function formatPlant (plant) {
   if (!plant) return plant;
   return {
-    id: plant.id,
+    ...formatPlantBase(plant),
     airtableId: plant.airtableId,
-    createdAt: isoDate(plant.createdAt),
-    plantName: plant.plantName,
-    latinName: plant.latinName,
-    commonName: plant.commonName,
     locations: plant.locations,
     numberPlanted: plant.numberPlanted,
-    photos: formatPlantPhotos(plant.photos),
   };
+}
+
+function formatReferenceFields (plant) {
+  return {
+    characteristics: plant.characteristics ?? null,
+    careInstructions: plant.careInstructions ?? null,
+  };
+}
+
+export function formatPlantDetail (plant) {
+  if (!plant) return plant;
+  return { ...formatPlant(plant), ...formatReferenceFields(plant) };
 }
 
 export const PLANT_PHOTOS_INCLUDE = {
   photos: { orderBy: { position: 'asc' } },
 };
 
+export const ADMIN_PLANT_LIST_INCLUDE = {
+  ...PLANT_PHOTOS_INCLUDE,
+  _count: { select: { plots: true } },
+};
+
+export const ADMIN_PLANT_DETAIL_INCLUDE = {
+  ...PLANT_PHOTOS_INCLUDE,
+  plots: {
+    orderBy: [
+      { state: 'asc' },
+      { plot: { name: { sort: 'asc', nulls: 'last' } } },
+      { plot: { id: 'asc' } },
+    ],
+    select: {
+      state: true,
+      plot: {
+        select: {
+          id: true,
+          name: true,
+          streetAddress: true,
+          streetCityAddress: true,
+          stage: true,
+        },
+      },
+    },
+  },
+};
+
+function formatPlantBase (plant) {
+  return {
+    id: plant.id,
+    createdAt: isoDate(plant.createdAt),
+    plantName: plant.plantName ?? null,
+    latinName: plant.latinName ?? null,
+    commonName: plant.commonName ?? null,
+    photos: formatPlantPhotos(plant.photos),
+  };
+}
+
+export function formatAdminPlant (plant) {
+  if (!plant) return plant;
+  return {
+    ...formatPlantBase(plant),
+    gardenCount: plant._count?.plots ?? 0,
+  };
+}
+
+export function formatAdminPlantDetail (plant) {
+  if (!plant) return plant;
+  const gardens = (plant.plots ?? []).map(({ state, plot }) => ({
+    plotId: plot.id,
+    name: plot.name ?? null,
+    streetAddress: plot.streetAddress?.trim() || plot.streetCityAddress?.trim() || null,
+    stage: plot.stage ?? null,
+    state,
+  }));
+
+  return {
+    ...formatPlantBase(plant),
+    ...formatReferenceFields(plant),
+    gardens,
+  };
+}
+
 function formatPlantPhotos (photos) {
   if (!Array.isArray(photos)) return [];
   return photos.flatMap((row) => {
-    const url = new PlantPhoto(row).fileUrl;
+    const url = assetUrl('plant_photos', row.id, 'file', row.file);
     return url ? [{ id: row.id, url }] : [];
   });
 }
@@ -92,24 +242,73 @@ function formatPlantPhotos (photos) {
 /**
  * Persist an ordered list of retained photo ids and new upload tokens.
  */
-export async function syncPlantPhotos (tx, plantId, photos) {
-  const handlers = await syncPhotos({
-    delegate: tx.plantPhoto,
-    PhotoClass: PlantPhoto,
-    parentFk: 'plantId',
-    parentId: plantId,
-    photos,
-  });
-  await runPhotoHandlers(handlers);
+async function syncPlantPhotos (tx, plantId, photos, copied, removed) {
+  try {
+    await syncPhotos({
+      delegate: tx.plantPhoto,
+      table: 'plant_photos',
+      field: 'photos',
+      parentFk: 'plantId',
+      parentId: plantId,
+      photos,
+      missingPhotoMessage: 'Photo does not belong to this plant',
+      assetOptions: {
+        retainUpload: true,
+        onCopyTarget: key => copied.push(key),
+        onRemoveTarget: key => removed.push(key),
+      },
+    });
+  } catch (error) {
+    if (['NoSuchKey', 'NotFound'].includes(error.name)) {
+      throw new ValidationError('photos', 'This photo is missing. Reattach it or continue without a photo.');
+    }
+    throw error;
+  }
+}
+
+async function updatePlant (tx, id, body) {
+  const existing = await tx.plant.findUnique({ where: { id }, select: { plantName: true } });
+  if (!existing) return null;
+  const data = plantFieldsFromBody(body);
+  const name = plantName.safeParse(data.plantName ?? existing.plantName);
+  if (!name.success) throw new ValidationError('plantName', name.error.issues[0].message);
+  // A gallery-only edit has no scalar changes to trigger Prisma's @updatedAt.
+  if (!Object.keys(data).length) data.updatedAt = new Date();
+  return tx.plant.update({ where: { id }, data });
+}
+
+export async function savePlant (prisma, log, body, id) {
+  const copied = [];
+  const removed = [];
+  let callbackCompleted = false;
+  let record;
+  try {
+    record = await prisma.$transaction(async (tx) => {
+      const plant = id ? await updatePlant(tx, id, body) : await createPlant(tx, body);
+      if (!plant) return null;
+      if (body.photos !== undefined) await syncPlantPhotos(tx, plant.id, body.photos, copied, removed);
+      const saved = await findPlantById(tx, plant.id, ADMIN_PLANT_DETAIL_INCLUDE);
+      callbackCompleted = true;
+      return saved;
+    }, { timeout: 60000 });
+  } catch (error) {
+    await cleanupFailedPhotoCopies(copied, log, { error, callbackCompleted });
+    throw error;
+  }
+  if (record && body.photos) {
+    const staged = body.photos.flatMap(({ upload }) => upload ? ['_uploads/' + upload] : []);
+    await cleanupPhotoObjects([...staged, ...removed], log);
+  }
+  return record;
 }
 
 /**
  * Look up a Plant by Postgres UUID.
  */
-export function findPlantById (prisma, id) {
+export function findPlantById (prisma, id, include = PLANT_PHOTOS_INCLUDE) {
   return prisma.plant.findUnique({
     where: { id },
-    include: PLANT_PHOTOS_INCLUDE,
+    include,
   });
 }
 
@@ -122,9 +321,9 @@ export function createPlant (prisma, body) {
 /**
  * Pick writable Plant columns from a request body.
  */
-export function plantFieldsFromBody (body = {}) {
+function plantFieldsFromBody (body) {
   const data = {};
-  for (const key of PLANT_BODY_FIELDS) {
+  for (const key of Object.keys(plantColumns)) {
     if (body[key] !== undefined) data[key] = body[key];
   }
   return data;

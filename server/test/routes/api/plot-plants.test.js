@@ -8,7 +8,7 @@ test('plant directory search and plot plantings', async (t) => {
   const app = await build(t);
   const { prisma } = app;
   let headers;
-  t.beforeEach(async () => { headers = await authenticate(app, 'admin.user@test.com', 'test'); });
+  t.beforeEach(async () => { headers = await authenticate(app, 'admin.user@test.com'); });
   const base = { Latitude: 37.77, Longitude: -122.43, 'Location Description': 'Second tree well', stage: 'active' };
   const create = (payload) => app.inject({ method: 'POST', url: '/api/plots', headers, payload: { ...base, ...payload } });
   const lavender = 'a2222222-2222-4222-8222-222222222222';
@@ -104,7 +104,6 @@ test('plant directory search and plot plantings', async (t) => {
     const plants = await prisma.plant.count();
     await upload([['640x480.jpg', 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg']]);
     t.mock.method(s3, 'copyObject', async () => { throw new Error('Simulated storage failure'); });
-    t.mock.method(console, 'error', () => {});
     const response = await create({
       plants: [{ newPlant: { plantName: 'Yarrow' } }],
       Photos: ['aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa.jpg'],

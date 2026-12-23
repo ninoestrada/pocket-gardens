@@ -1,7 +1,7 @@
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 
-import Person from '#models/person.js';
+import { PersonResponseSchema } from '#models/person.js';
 
 export default async function (fastify, opts) {
   fastify.get(
@@ -15,8 +15,8 @@ export default async function (fastify, opts) {
           search: z.string().optional(),
         }),
         response: {
-          [StatusCodes.OK]: z.array(Person.ResponseSchema),
-          [StatusCodes.FORBIDDEN]: z.null(),
+          [StatusCodes.OK]: z.array(PersonResponseSchema),
+          ...fastify.authResponses,
         },
       },
       onRequest: fastify.requireAdmin,
@@ -27,25 +27,34 @@ export default async function (fastify, opts) {
       const options = {
         page,
         perPage,
-        orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { email: 'asc' }],
+        orderBy: [{ lastName: 'asc' }, { firstName: 'asc' }, { email: 'asc' }, { id: 'asc' }],
       };
 
-      if (search) {
+      const trimmedSearch = search?.trim();
+      if (trimmedSearch) {
         options.where = {
-          OR: [
-            { firstName: { contains: search, mode: 'insensitive' } },
-            { lastName: { contains: search, mode: 'insensitive' } },
-            { name: { contains: search, mode: 'insensitive' } },
-            { email: { contains: search, mode: 'insensitive' } },
-            { phone: { contains: search } },
-          ],
+          AND: trimmedSearch.split(/\s+/).map((term) => ({
+            OR: [
+              { firstName: { contains: term, mode: 'insensitive' } },
+              { lastName: { contains: term, mode: 'insensitive' } },
+              { email: { contains: term, mode: 'insensitive' } },
+              { phone: { contains: term } },
+            ],
+          })),
         };
       }
 
       const { records, total } = await fastify.prisma.person.paginate(options);
-      reply
+      return reply
         .setPaginationHeaders(page, perPage, total)
-        .send(records.map((data) => new Person(data)));
+        .send(records.map((data) => ({
+          id: data.id,
+          firstName: data.firstName,
+          lastName: data.lastName,
+          email: data.email,
+          phone: data.phone,
+          hasAccount: Boolean(data.userId),
+        })));
     }
   );
 }

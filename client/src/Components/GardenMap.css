@@ -1,0 +1,65 @@
+/* MapLibre measures the popup during addTo, before callers can tag its element. */
+[data-map-layout] .maplibregl-popup {
+  z-index: 3;
+}
+
+[data-map-layout] .maplibregl-popup-content {
+  width: min(288px, calc(100cqw - 32px));
+  overflow-wrap: anywhere;
+  padding: 20px 18px 15px;
+  background: var(--garden-surface);
+  color: var(--garden-ink);
+  border-radius: var(--mantine-radius-md);
+  font-family: var(--mantine-font-family);
+}
+
+[data-map-layout] .maplibregl-popup-close-button {
+  width: 32px;
+  height: 32px;
+  font-size: 22px;
+  color: inherit;
+}
+
+[data-map-layout] .maplibregl-ctrl-top-right {
+  top: calc(var(--garden-tap-compact) + 6px);
+}
+
+[data-map-layout] .maplibregl-ctrl-group button {
+  width: var(--garden-tap-compact);
+  height: var(--garden-tap-compact);
+  line-height: var(--garden-tap-compact);
+  border: 1px solid var(--garden-line-strong);
+  border-radius: var(--mantine-radius-md);
+  background: var(--garden-surface);
+  color: var(--garden-ink);
+  box-shadow: var(--garden-shadow);
+}
+
+@media (width < $mantine-breakpoint-md) {
+  [data-map-layout]:has(.maplibregl-popup) .maplibregl-ctrl-group {
+    visibility: hidden;
+  }
+}
+
+[data-map-layout] .maplibregl-ctrl-group {
+  border-radius: var(--mantine-radius-md);
+  overflow: visible;
+  display: grid;
+  gap: 6px;
+  background: transparent;
+  border: 0;
+  box-shadow: none;
+}
+
+[data-map-layout] .maplibregl-ctrl-group button:disabled {
+  opacity: .58;
+}
+
+/* MapLibre embeds dark SVGs for the zoom icons and supplies its own forced colors. */
+@media (forced-colors: none) {
+  [data-map-layout] .maplibregl-ctrl-group .maplibregl-ctrl-icon {
+    @mixin dark {
+      filter: invert(1);
+    }
+  }
+}

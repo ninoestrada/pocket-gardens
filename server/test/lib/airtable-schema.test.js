@@ -3,6 +3,7 @@ import * as assert from 'node:assert';
 
 import {
   parseAirtableDate,
+  parseAirtablePersonName,
   parseMapCoordinates,
 } from '#lib/airtable-schema.js';
 import {
@@ -29,7 +30,58 @@ test('parseAirtableDate handles ISO and US formats', () => {
   assert.strictEqual(parseAirtableDate(null), null);
 });
 
-test('formatPlot exposes Airtable id, coords, and Photos from related rows', () => {
+test('parseAirtablePersonName normalizes legacy firstName, lastName, and name inputs', () => {
+  assert.deepStrictEqual(
+    parseAirtablePersonName({ firstName: ' Alice ', lastName: ' Smith ', name: 'Ignored Name' }),
+    { firstName: 'Alice', lastName: 'Smith' }
+  );
+  assert.deepStrictEqual(
+    parseAirtablePersonName({ name: 'Community Volunteer' }),
+    { firstName: 'Community', lastName: 'Volunteer' }
+  );
+  assert.deepStrictEqual(
+    parseAirtablePersonName({ name: 'Madonna' }),
+    { firstName: 'Madonna', lastName: null }
+  );
+  assert.deepStrictEqual(
+    parseAirtablePersonName({ name: '  Mary   Jane   Watson  ' }),
+    { firstName: 'Mary', lastName: 'Jane Watson' }
+  );
+  assert.deepStrictEqual(
+    parseAirtablePersonName({ firstName: 'Mary  Jane', name: 'mary jane Smith' }),
+    { firstName: 'Mary Jane', lastName: 'Smith' }
+  );
+  assert.deepStrictEqual(
+    parseAirtablePersonName({ firstName: 'Alice', name: 'Alice' }),
+    { firstName: 'Alice', lastName: null }
+  );
+  assert.deepStrictEqual(
+    parseAirtablePersonName({ firstName: 'Alice', name: 'Bob Jones' }),
+    { firstName: 'Alice', lastName: null }
+  );
+  assert.deepStrictEqual(
+    parseAirtablePersonName({ firstName: 'A_B', name: 'A_B Test' }),
+    { firstName: 'A_B', lastName: 'Test' }
+  );
+  assert.deepStrictEqual(
+    parseAirtablePersonName({ lastName: 'Smith', name: 'Alice   smith' }),
+    { firstName: 'Alice', lastName: 'Smith' }
+  );
+  assert.deepStrictEqual(
+    parseAirtablePersonName({ lastName: 'Smith', name: 'Bob Jones' }),
+    { firstName: null, lastName: 'Smith' }
+  );
+  assert.deepStrictEqual(
+    parseAirtablePersonName({ firstName: '  ', lastName: '', name: '   ' }),
+    { firstName: null, lastName: null }
+  );
+  assert.deepStrictEqual(
+    parseAirtablePersonName(),
+    { firstName: null, lastName: null }
+  );
+});
+
+test('formatPlot exposes the public garden ID, coords, and Photos from related rows', () => {
   const formatted = formatPlot({
     id: '11111111-1111-4111-8111-111111111111',
     airtableId: 'recPlotAlpha',
@@ -44,7 +96,7 @@ test('formatPlot exposes Airtable id, coords, and Photos from related rows', () 
       { id: 'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb', file: 'b.jpg', position: 1 },
     ],
   });
-  assert.strictEqual(formatted.id, 'recPlotAlpha');
+  assert.strictEqual(formatted.id, '11111111-1111-4111-8111-111111111111');
   assert.strictEqual(formatted.Latitude, 37.78);
   assert.strictEqual(formatted.Longitude, -122.42);
   assert.strictEqual(formatted.stage, 'active');
@@ -80,6 +132,8 @@ test('plotFieldsFromBody ignores unparseable Map Coordinates for lat/lng', () =>
 test('isUuid accepts only 8-4-4-4-12 UUIDs', () => {
   assert.strictEqual(isUuid('11111111-1111-4111-8111-111111111111'), true);
   assert.strictEqual(isUuid('xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'), false);
+  assert.strictEqual(isUuid('AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA'), true);
+  assert.strictEqual(isUuid(null), false);
   assert.strictEqual(isUuid('recPlotAlpha'), false);
   assert.strictEqual(isUuid('12345678-1234-1234-1234-12345678901g'), false);
 });

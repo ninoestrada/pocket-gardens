@@ -1,21 +1,21 @@
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 
-import User from '#models/user.js';
+import { UserResponseSchema, formatUser } from '#models/user.js';
 
 export default async function (fastify, opts) {
   fastify.get(
     '/:id',
     {
       schema: {
-        descriptions: 'Returns a User object by id.',
+        description: 'Returns a User object by id.',
         params: z.object({
-          id: z.string().uuid()
+          id: z.uuid()
         }),
         response: {
-          [StatusCodes.OK]: User.ResponseSchema,
-          [StatusCodes.FORBIDDEN]: z.null(),
-          [StatusCodes.NOT_FOUND]: z.null(),
+          [StatusCodes.OK]: UserResponseSchema,
+          ...fastify.authResponses,
+          [StatusCodes.NOT_FOUND]: { description: 'Not found' },
         },
       },
       onRequest: fastify.requireUser
@@ -31,7 +31,7 @@ export default async function (fastify, opts) {
       if (data.id !== request.user.id && !request.user.isAdmin) {
         return reply.code(StatusCodes.FORBIDDEN).send();
       }
-      reply.send(new User(data));
+      return reply.send(formatUser(data));
     }
   );
 }

@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import * as assert from 'node:assert';
-import path from 'path';
+import path from 'node:path';
 import { StatusCodes } from 'http-status-codes';
 
 import { assetExists, authenticate, build, upload } from '#test/helper.js';
@@ -34,7 +34,7 @@ test('/api/maintenance-records', async (t) => {
 
   await t.test('verified users can submit updates with private account attribution', async () => {
     const email = 'regular.user@test.com';
-    const headers = await authenticate(app, email, 'test');
+    const headers = await authenticate(app, email);
     const capabilities = await app.inject({ url: '/api/maintenance-records/capabilities', headers });
     assert.strictEqual(capabilities.json().canCreate, true);
     assert.strictEqual(capabilities.json().canManage, false);
@@ -59,7 +59,7 @@ test('/api/maintenance-records', async (t) => {
   for (const data of [{ emailVerified: false }, { banned: true }]) {
     await t.test(`inactive users cannot submit updates: ${JSON.stringify(data)}`, async () => {
       const email = 'regular.user@test.com';
-      const headers = await authenticate(app, email, 'test');
+      const headers = await authenticate(app, email);
       await prisma.user.update({ where: { email }, data });
       const capabilities = await app.inject({ url: '/api/maintenance-records/capabilities', headers });
       assert.strictEqual(capabilities.json().canCreate, false);
@@ -185,6 +185,8 @@ test('/api/maintenance-records', async (t) => {
     assert.strictEqual(response.statusCode, 200);
     const data = JSON.parse(response.payload);
     assert.deepStrictEqual(data.map(({ id }) => id), [RECORD_ALPHA_ID]);
+    assert.strictEqual(data[0].plotId, PLOT_ALPHA_ID);
+    assert.strictEqual(data[0].gardenId, undefined);
     assert.deepStrictEqual(data[0].photos, []);
     assert.ok(data[0].credit);
     assert.ok(data[0].plants[0].name);
@@ -217,7 +219,7 @@ test('/api/maintenance-records', async (t) => {
   });
 
   await t.test('POST / creates scalar and related data', async () => {
-    const headers = await authenticate(app, 'admin.user@test.com', 'test');
+    const headers = await authenticate(app, 'admin.user@test.com');
     const capabilities = await app.inject({ url: '/api/maintenance-records/capabilities', headers });
     assert.strictEqual(capabilities.json().canCreate, true);
     assert.strictEqual(capabilities.json().canManage, true);
@@ -262,7 +264,7 @@ test('/api/maintenance-records', async (t) => {
   });
 
   await t.test('POST / rejects malformed bodies', async () => {
-    const headers = await authenticate(app, 'admin.user@test.com', 'test');
+    const headers = await authenticate(app, 'admin.user@test.com');
     const invalidPayloads = [
       {},
       { ...validRecord, date: '2026-02-30' },
@@ -290,7 +292,7 @@ test('/api/maintenance-records', async (t) => {
   });
 
   await t.test('POST / validates relationships before creating anything', async () => {
-    const headers = await authenticate(app, 'admin.user@test.com', 'test');
+    const headers = await authenticate(app, 'admin.user@test.com');
     const before = await prisma.maintenanceRecord.count();
     for (const payload of [
       { ...validRecord, plotId: '00000000-0000-4000-8000-000000000000' },
@@ -311,7 +313,7 @@ test('/api/maintenance-records', async (t) => {
   });
 
   await t.test('PATCH /:id updates scalars and replaces or clears plants', async () => {
-    const headers = await authenticate(app, 'admin.user@test.com', 'test');
+    const headers = await authenticate(app, 'admin.user@test.com');
     const response = await app.inject({
       method: 'PATCH',
       url: `/api/maintenance-records/${RECORD_ALPHA_ID}`,
@@ -351,7 +353,7 @@ test('/api/maintenance-records', async (t) => {
   });
 
   await t.test('PATCH /:id rejects invalid changes and preserves the record', async () => {
-    const headers = await authenticate(app, 'admin.user@test.com', 'test');
+    const headers = await authenticate(app, 'admin.user@test.com');
     for (const payload of [
       {},
       { date: null },
@@ -375,7 +377,7 @@ test('/api/maintenance-records', async (t) => {
   });
 
   await t.test('PATCH /:id retains, adds, reorders, and removes photos', async () => {
-    const headers = await authenticate(app, 'admin.user@test.com', 'test');
+    const headers = await authenticate(app, 'admin.user@test.com');
     const first = '22222222-aaaa-4222-8222-222222222222.jpg';
     const second = '33333333-aaaa-4333-8333-333333333333.jpg';
     const third = '44444444-aaaa-4444-8444-444444444444.jpg';
@@ -419,7 +421,7 @@ test('/api/maintenance-records', async (t) => {
   });
 
   await t.test('PATCH /:id rejects photos owned by another record', async () => {
-    const headers = await authenticate(app, 'admin.user@test.com', 'test');
+    const headers = await authenticate(app, 'admin.user@test.com');
     const photo = await prisma.maintenanceRecordPhoto.create({
       data: { maintenanceRecordId: RECORD_ALPHA_ID, file: 'owned.jpg', position: 0 },
     });

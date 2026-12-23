@@ -1,0 +1,12 @@
+.title {
+  overflow-wrap: anywhere;
+}
+
+.referenceRow + .referenceRow {
+  border-top: 1px solid var(--mantine-color-default-border);
+}
+
+.referenceValue {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}

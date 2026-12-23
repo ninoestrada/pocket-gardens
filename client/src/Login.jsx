@@ -1,150 +1,60 @@
-import { useEffect, useState } from 'react';
-import { useNavigate, Link, useLocation, useSearchParams } from 'react-router';
-import { Alert, Box, Button, Container, Fieldset, Radio, Stack, TextInput, Title } from '@mantine/core';
-import { hasLength, isEmail, useForm } from '@mantine/form';
+import { useState } from 'react';
+import { Link, useLocation, useOutletContext } from 'react-router';
+import { Alert, Anchor, Button, Container, Fieldset, Stack, TextInput, Title } from '@mantine/core';
+import { isEmail, useForm } from '@mantine/form';
 import { useMutation } from '@tanstack/react-query';
-import { Head } from '@unhead/react';
+import { useHead } from '@unhead/react';
 
 import Api from './Api';
-import { useAuthContext } from './AuthContext';
-import { useStaticContext } from './StaticContext';
-import { authPath, loginDestination } from './LoginDestination';
+import { authPath } from './LoginDestination';
 
 function Login () {
-  const staticContext = useStaticContext();
-  const authContext = useAuthContext();
+  useHead({ title: 'Log in' });
   const location = useLocation();
-  const [searchParams] = useSearchParams();
-  const navigate = useNavigate();
-  const [loginMethod, setLoginMethod] = useState(() => location.state?.loginMethod === 'password' || searchParams.get('passwordReset') === 'success' ? 'password' : 'magic-link');
-
-  const from = loginDestination(location.state?.from || searchParams.get('from'));
-  const flash = location.state?.flash || (searchParams.get('passwordReset') === 'success' ? 'Your new password has been saved.' : null);
-
-  useEffect(() => {
-    if (authContext.user) {
-      navigate(from, { replace: true });
-    }
-  }, [authContext.user, from, navigate]);
-
-  const form = useForm({
-    initialValues: {
-      email: location.state?.email || '',
-      password: '',
-    },
-    validate: {
-      email: isEmail('Please enter a valid email address.'),
-      password: (value) => loginMethod === 'password'
-        ? hasLength({ min: 1 }, 'Enter your password.')(value)
-        : null,
-    },
-    onValuesChange: (values, previous) => {
-      if (values.email !== previous.email) {
-        form.clearErrors();
-        onSubmitMutation.reset();
-        verificationMutation.reset();
-        magicLinkMutation.reset();
-      }
-    },
-  });
-
-  const onSubmitMutation = useMutation({
-    mutationFn: ({ email, password }) => Api.auth.login(email, password),
-    onError: (errors) => form.setErrors(errors),
-    onSettled: () => window.scrollTo({ top: 0, behavior: 'smooth' }),
-  });
-
-  const verificationMutation = useMutation({
-    mutationFn: () => Api.auth.sendVerificationEmail(form.getValues().email, authPath('/login', from)),
-    onError: (errors) => form.setErrors({ ...form.errors, ...errors }),
-  });
-
+  const { from, navigationState } = useOutletContext();
+  const [dismissedFlash, setDismissedFlash] = useState(null);
   const magicLinkMutation = useMutation({
     mutationFn: (email) => Api.auth.sendMagicLink(email, from),
   });
-
-  function onSubmit (values) {
-    form.clearErrors();
-    verificationMutation.reset();
-    magicLinkMutation.reset();
-    if (loginMethod === 'password') {
-      onSubmitMutation.mutate(values);
-    } else {
-      magicLinkMutation.mutate(values.email);
-    }
-  }
-
-  function onLoginMethodChange (value) {
-    setLoginMethod(value);
-    form.clearErrors();
-    onSubmitMutation.reset();
-    verificationMutation.reset();
-    magicLinkMutation.reset();
-  }
+  const form = useForm({
+    initialValues: { email: location.state?.email || '' },
+    validate: { email: isEmail('Please enter a valid email address.') },
+    onValuesChange: () => {
+      if (navigationState?.flash) setDismissedFlash(navigationState.flash);
+      magicLinkMutation.reset();
+    },
+  });
+  const flash = magicLinkMutation.isIdle && navigationState?.flash && navigationState.flash !== dismissedFlash
+    ? navigationState.flash
+    : null;
 
   return (
-    <>
-      <Head>
-        <title>Log in</title>
-      </Head>
-      <Container>
-        <Title mb='md'>Log in</Title>
-        <form onSubmit={form.onSubmit(onSubmit)}>
-          <Fieldset disabled={onSubmitMutation.isPending || magicLinkMutation.isPending || verificationMutation.isPending} variant='unstyled'>
-            <Stack w={{ base: '100%', xs: 320 }}>
-              {flash && <Alert>{flash}</Alert>}
-              {form.errors._form && <Alert color='red'>{form.errors._form}</Alert>}
-              {form.errors._code === 'EMAIL_NOT_VERIFIED' && (
-                <Button
-                  type='button' variant='light' loading={verificationMutation.isPending} onClick={() => {
-                    if (!form.validateField('email').hasError) verificationMutation.mutate();
-                  }}
-                >
-                  Resend verification email
-                </Button>
-              )}
-              {verificationMutation.isSuccess && <Alert>Please check your email for a verification link.</Alert>}
-              <TextInput
-                {...form.getInputProps('email')}
-                key={form.key('email')}
-                label='Email'
-                type='email'
-                autoComplete='email'
-              />
-              <Radio.Group label='Login method' value={loginMethod} onChange={onLoginMethodChange}>
-                <Stack mt='xs'>
-                  <Radio value='magic-link' label='Email me a login link' />
-                  <Radio value='password' label='Log in with password' />
-                  {loginMethod === 'password' && (
-                    <TextInput
-                      {...form.getInputProps('password')}
-                      key={form.key('password')}
-                      label='Password'
-                      type='password'
-                      autoComplete='current-password'
-                    />
-                  )}
-                </Stack>
-              </Radio.Group>
-              <Button type='submit' loading={onSubmitMutation.isPending || magicLinkMutation.isPending}>
-                {loginMethod === 'password' ? 'Log in with password' : 'Email me a login link'}
-              </Button>
-              {magicLinkMutation.error && <Alert color='red'>{magicLinkMutation.error._form}</Alert>}
-              {magicLinkMutation.isSuccess && <Alert>If this email belongs to an eligible account, a login link will arrive shortly. Check your inbox.</Alert>}
-              <Box>
-                <Link to={authPath('/passwords/forgot', from)} state={{ email: form.getValues().email }}>Forgot your password?</Link>
-                {staticContext?.env?.VITE_FEATURE_REGISTRATION === 'true' && (
-                  <>
-                    <br />
-                    <Link to={authPath('/register', from)} state={{ email: form.values.email }}>Need an account?</Link>
-                  </>
-                )}
-              </Box>
-            </Stack>
-          </Fieldset>
-        </form>
-      </Container>
-    </>
+    <Container>
+      <Title mb='md'>Log in</Title>
+      <form onSubmit={form.onSubmit(({ email }) => {
+        if (navigationState?.flash) setDismissedFlash(navigationState.flash);
+        magicLinkMutation.mutate(email);
+      })}
+      >
+        <Fieldset disabled={magicLinkMutation.isPending} variant='unstyled'>
+          <Stack w={{ base: '100%', xs: 320 }}>
+            {flash && <Alert>{flash}</Alert>}
+            <TextInput
+              {...form.getInputProps('email')}
+              label='Email'
+              type='email'
+              autoComplete='email'
+            />
+            <Button type='submit' loading={magicLinkMutation.isPending}>
+              Email me a login link
+            </Button>
+            {magicLinkMutation.error && <Alert color='red'>{magicLinkMutation.error.message}</Alert>}
+            {magicLinkMutation.isSuccess && <Alert>If this email belongs to an eligible account, a login link will arrive shortly. Check your inbox.</Alert>}
+            <Anchor component={Link} to={authPath('/register', from)} state={{ email: form.values.email }}>Need an account?</Anchor>
+          </Stack>
+        </Fieldset>
+      </form>
+    </Container>
   );
 }
 

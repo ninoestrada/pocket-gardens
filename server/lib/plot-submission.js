@@ -1,5 +1,5 @@
-import crypto from 'node:crypto';
-import { PLOT_DETAIL_INCLUDE } from '#models/plot.js';
+import { jsonFingerprint } from '#lib/json-fingerprint.js';
+import { plotDetailInclude } from '#models/plot.js';
 
 export function submissionFingerprint (body, fields) {
   const normalized = {
@@ -13,10 +13,10 @@ export function submissionFingerprint (body, fields) {
   delete normalized.submissionId;
   if (body.carerUserIds?.length) normalized.carerUserIds = [...body.carerUserIds].sort();
   else delete normalized.carerUserIds;
-  return crypto.createHash('sha256').update(JSON.stringify(Object.fromEntries(Object.entries(normalized).sort()))).digest('hex');
+  return jsonFingerprint(normalized);
 }
 
 export function findSubmission (prisma, submissionId) {
   if (!submissionId) return null;
-  return prisma.plot.findUnique({ where: { submissionId }, include: PLOT_DETAIL_INCLUDE });
+  return prisma.plot.findUnique({ where: { submissionId }, include: plotDetailInclude() });
 }

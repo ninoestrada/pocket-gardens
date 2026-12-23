@@ -7,38 +7,36 @@ import { createHead, UnheadProvider } from '@unhead/react/client';
 
 import App from '../src/App';
 import Api from '../src/Api';
-import StaticContextProvider from '../src/StaticContextProvider';
+import { StaticContext } from '../src/StaticContext';
 
-vi.mock('../src/Api', () => ({ default: { auth: { logout: vi.fn() }, users: { me: vi.fn(), get: vi.fn() } } }));
+vi.mock('../src/Api', () => ({ default: { auth: { logout: vi.fn() } } }));
 
 vi.mock('../src/Home', () => ({ default: () => <h1>Home</h1> }));
 
 beforeEach(() => vi.clearAllMocks());
 
 it('provides account, admin and logout actions in the mobile navigation', async () => {
-  const profile = { id: 'admin', firstName: 'Admin', lastName: 'Check', email: 'admin@example.com', isAdmin: true, emailVerified: true, picture: null };
+  const profile = { id: 'admin', firstName: 'Admin', lastName: 'Check', email: 'admin@example.com', isAdmin: true, emailVerified: true, image: null };
   setSession(profile);
-  Api.users.me.mockResolvedValue({ status: 200, data: profile });
-  Api.users.get.mockResolvedValue({ status: 200, data: profile });
   Api.auth.logout.mockImplementation(async () => {
     setSession(null);
-    Api.users.me.mockResolvedValue({ status: 204, data: null });
     return { data: { status: true } };
   });
   render(
-    <StaticContextProvider value={{ authContext: { user: profile }, env: {} }}>
+    <StaticContext value={{ authContext: { session: null }, env: {} }}>
       <UnheadProvider head={createHead()}>
         <MemoryRouter initialEntries={['/account']}><App /></MemoryRouter>
       </UnheadProvider>
-    </StaticContextProvider>
+    </StaticContext>
   );
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Open navigation' }));
-  const navigation = within(screen.getByRole('navigation', { hidden: true }));
+  const navigation = within(screen.getByRole('navigation', { name: 'Mobile navigation' }));
   expect(navigation.getByRole('link', { name: 'Admin!' }).getAttribute('href')).toBe('/account');
   expect(navigation.getByRole('link', { name: 'Users' }).getAttribute('href')).toBe('/admin/users');
-  expect(navigation.getByRole('link', { name: 'Invites' }).getAttribute('href')).toBe('/admin/invites');
+  expect(navigation.queryByRole('link', { name: 'Invites' })).toBeNull();
   expect(navigation.getByRole('link', { name: 'People' }).getAttribute('href')).toBe('/admin/people');
+  expect(navigation.getByRole('link', { name: 'Plant Library' }).getAttribute('href')).toBe('/admin/plants');
   await user.click(navigation.getByRole('button', { name: 'Log out' }));
   expect(await screen.findByRole('heading', { name: 'Home', exact: true })).toBeTruthy();
   await user.click(await screen.findByRole('button', { name: 'Open navigation' }));
@@ -47,23 +45,21 @@ it('provides account, admin and logout actions in the mobile navigation', async 
 });
 
 it('finishes logout after the mobile drawer closes while the request is pending', async () => {
-  const profile = { id: 'admin', firstName: 'Admin', lastName: 'Check', email: 'admin@example.com', isAdmin: true, emailVerified: true, picture: null };
+  const profile = { id: 'admin', firstName: 'Admin', lastName: 'Check', email: 'admin@example.com', isAdmin: true, emailVerified: true, image: null };
   setSession(profile);
-  Api.users.me.mockResolvedValue({ status: 200, data: profile });
-  Api.users.get.mockResolvedValue({ status: 200, data: profile });
   let finishLogout;
   const logoutResponse = new Promise(resolve => { finishLogout = resolve; });
   Api.auth.logout.mockReturnValue(logoutResponse);
   render(
-    <StaticContextProvider value={{ authContext: { user: profile }, env: {} }}>
+    <StaticContext value={{ authContext: { session: null }, env: {} }}>
       <UnheadProvider head={createHead()}>
         <MemoryRouter initialEntries={['/account']}><App /></MemoryRouter>
       </UnheadProvider>
-    </StaticContextProvider>
+    </StaticContext>
   );
   const user = userEvent.setup();
   await user.click(screen.getByRole('button', { name: 'Open navigation' }));
-  const navigation = within(screen.getByRole('navigation', { hidden: true }));
+  const navigation = within(screen.getByRole('navigation', { name: 'Mobile navigation' }));
   await user.click(await navigation.findByRole('button', { name: 'Log out' }));
   expect(Api.auth.logout).toHaveBeenCalledTimes(1);
   expect(navigation.getByRole('button', { name: 'Logging out…' }).disabled).toBe(true);
@@ -71,7 +67,6 @@ it('finishes logout after the mobile drawer closes while the request is pending'
 
   await act(async () => {
     setSession(null);
-    Api.users.me.mockResolvedValue({ status: 204, data: null });
     finishLogout({ data: { status: true } });
     await logoutResponse;
   });
@@ -81,4 +76,25 @@ it('finishes logout after the mobile drawer closes while the request is pending'
   expect(await navigation.findByRole('link', { name: 'Log in' })).toBeTruthy();
   expect(navigation.queryByRole('link', { name: 'Admin!' })).toBeNull();
   expect(navigation.queryByRole('link', { name: 'Users' })).toBeNull();
+});
+
+it.each([
+  ['/admin/plants', { emailVerified: false, banned: false }],
+  ['/admin/plants/new', { emailVerified: true, banned: true }],
+])('hides admin navigation and redirects inactive administrators away from %s', async (path, status) => {
+  setSession({ id: 'admin', firstName: 'Admin', isAdmin: true, ...status });
+  render(
+    <StaticContext value={{ authContext: { session: null }, env: {} }}>
+      <UnheadProvider head={createHead()}>
+        <MemoryRouter initialEntries={[path]}><App /></MemoryRouter>
+      </UnheadProvider>
+    </StaticContext>
+  );
+  const user = userEvent.setup();
+  expect(await screen.findByRole('heading', { name: 'Log in', exact: true })).toBeTruthy();
+  await user.click(screen.getByRole('button', { name: 'Open navigation' }));
+  const navigation = within(screen.getByRole('navigation', { name: 'Mobile navigation' }));
+  expect(navigation.queryByRole('link', { name: 'Plant Library' })).toBeNull();
+  expect(navigation.queryByRole('link', { name: 'Users' })).toBeNull();
+  expect(navigation.getByRole('link', { name: 'Log in' })).toBeTruthy();
 });

@@ -3,7 +3,7 @@ import { test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'vite';
 
-test('homepage server rendering keeps Leaflet behind the browser mount', async (t) => {
+test('homepage server rendering keeps MapLibre behind the browser mount', async (t) => {
   const vite = await createServer({
     root: fileURLToPath(new URL('../', import.meta.url)),
     server: { middlewareMode: true, ws: false },
@@ -15,7 +15,7 @@ test('homepage server rendering keeps Leaflet behind the browser mount', async (
 
   const homepage = await render(request, {}, { context: {} });
   assert.match(homepage.html, /role="status">Loading map\.\.\./);
-  assert.doesNotMatch(homepage.html, /data-msg=|window is not defined|leaflet-container/);
+  assert.doesNotMatch(homepage.html, /data-msg=|window is not defined|maplibregl-map/);
   assert.match(homepage.head.headTags, /<title>Pocket Gardens<\/title>/);
 
   const { head } = await render({ url: '/login', urlData: () => '/login' }, {}, { context: {} });
@@ -23,8 +23,7 @@ test('homepage server rendering keeps Leaflet behind the browser mount', async (
 
   const details = await render({ url: '/plots/recPlotAlpha', urlData: () => '/plots/recPlotAlpha' }, {}, { context: {} });
   assert.match(details.html, /Garden details/);
-  assert.match(details.html, /Loading map/);
-  assert.doesNotMatch(details.html, /window is not defined|data-msg=/);
+  assert.doesNotMatch(details.html, /Loading map|window is not defined|data-msg=/);
   const form = await render({ url: '/plots/new', urlData: () => '/plots/new' }, {}, { context: {} });
   assert.match(form.head.headTags, /Create a garden/);
   assert.doesNotMatch(form.html, /window is not defined|data-msg=/);

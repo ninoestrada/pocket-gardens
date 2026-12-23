@@ -1,25 +1,88 @@
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
 
-import { findPlotByPublicId, formatPlot, PlotDetailSchema } from '#models/plot.js';
+import { findPlotByPublicId, formatPlot, PlotDetailSchema, PlotEditorSchema } from '#models/plot.js';
+import { editablePlotFields, plotAuthorshipSelect } from '#lib/plot-editing.js';
+import { findSubmission } from '#lib/plot-submission.js';
+
+const params = z.object({ id: z.string().min(1) });
 
 export default async function (fastify, opts) {
-  fastify.get('/:id', {
+  fastify.get('/submissions/:submissionId', {
     schema: {
-      description: 'Returns a Plot by Airtable record id (or internal UUID).',
-      params: z.object({
-        id: z.string().min(1),
-      }),
+      description: 'Returns a previously saved plot to the submitting account.',
+      params: z.object({ submissionId: z.uuid() }),
       response: {
         [StatusCodes.OK]: PlotDetailSchema,
-        [StatusCodes.NOT_FOUND]: z.null(),
+        ...fastify.authResponses,
+        [StatusCodes.NOT_FOUND]: { description: 'Not found' },
+      },
+    },
+    onRequest: fastify.requireContributor,
+  }, async function (request, reply) {
+    reply.header('Cache-Control', 'private, no-store');
+    const record = await findSubmission(fastify.prisma, request.params.submissionId);
+    if (!record || record.createdById !== request.user.id) return reply.code(StatusCodes.NOT_FOUND).send();
+    return reply.send(formatPlot(record));
+  });
+
+  fastify.get('/:id', {
+    schema: {
+      description: 'Returns a Plot by its UUID or a legacy garden ID.',
+      params,
+      response: {
+        [StatusCodes.OK]: PlotDetailSchema,
+        [StatusCodes.NOT_FOUND]: { description: 'Not found' },
       },
     },
   }, async function (request, reply) {
     const record = await findPlotByPublicId(fastify.prisma, request.params.id);
     if (!record) {
-      return reply.code(StatusCodes.NOT_FOUND).send(null);
+      return reply.code(StatusCodes.NOT_FOUND).send();
     }
-    reply.send(formatPlot(record));
+    return reply.send(formatPlot(record));
+  });
+
+  fastify.get('/:id/edit-access', {
+    schema: {
+      description: 'Checks whether the signed-in account can edit a plot or its notes.',
+      params,
+      response: {
+        [StatusCodes.OK]: z.object({ canEdit: z.boolean(), canEditCareNote: z.boolean() }),
+        ...fastify.authResponses,
+        [StatusCodes.NOT_FOUND]: { description: 'Not found' },
+      },
+    },
+    onRequest: fastify.requireContributor,
+  }, async function (request, reply) {
+    reply.header('Cache-Control', 'private, no-store');
+    const record = await findPlotByPublicId(fastify.prisma, request.params.id, { select: plotAuthorshipSelect });
+    if (!record) return reply.code(StatusCodes.NOT_FOUND).send();
+    const fields = editablePlotFields(request.user, record);
+    return { canEdit: fields.length > 0, canEditCareNote: fields.includes('gardenCareNote') };
+  });
+
+  fastify.get('/:id/edit', {
+    schema: {
+      description: 'Returns plot details and the fields this account can edit.',
+      params,
+      response: {
+        [StatusCodes.OK]: PlotEditorSchema,
+        ...fastify.authResponses,
+        [StatusCodes.NOT_FOUND]: { description: 'Not found' },
+      },
+    },
+    onRequest: fastify.requireContributor,
+  }, async function (request, reply) {
+    reply.header('Cache-Control', 'private, no-store');
+    const record = await findPlotByPublicId(fastify.prisma, request.params.id);
+    if (!record) return reply.code(StatusCodes.NOT_FOUND).send();
+    const editableFields = editablePlotFields(request.user, record);
+    if (!editableFields.length) return reply.code(StatusCodes.FORBIDDEN).send();
+    return reply.send({
+      ...formatPlot(record),
+      editableFields,
+      ...(request.user.isAdmin && { staffPermissionNotes: record.staffPermissionNotes }),
+    });
   });
 }

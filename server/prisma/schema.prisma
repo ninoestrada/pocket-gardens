@@ -16,30 +16,25 @@ datasource db {
 model User {
   createdMaintenanceRecords MaintenanceRecord[] @relation("MaintenanceCreatedBy")
   changedMaintenanceRecords MaintenanceRecord[] @relation("MaintenanceChangedBy")
+  createdPlots Plot[] @relation("PlotCreator")
+  gardenCareNotes Plot[] @relation("GardenCareNoteAuthor")
+  additionalPermissionNotes Plot[] @relation("PermissionAdditionalNoteAuthor")
+  environmentalNotes Plot[] @relation("EnvironmentalNoteAuthor")
   id                      String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   firstName               String
   lastName                String
   email                   String    @unique @db.Citext
   name                    String    @default("")
   emailVerified           Boolean   @default(false)
+  personLinkPending       Boolean   @default(false)
   image                   String?
   role                    String    @default("user")
   banned                  Boolean   @default(false)
   banReason               String?
   banExpires              DateTime?
-  picture                 String?
-  // Retained for cutover validation only; Better Auth owns access and credentials.
-  legacyIsAdmin                 Boolean   @default(false) @map("isAdmin")
-  legacyHashedPassword          String?   @map("hashedPassword")
-  legacyDeactivatedAt           DateTime? @map("deactivatedAt")
-  legacyPasswordResetToken      String?   @unique(map: "User_passwordResetToken_key") @db.Uuid @map("passwordResetToken")
-  legacyPasswordResetExpiresAt  DateTime? @map("passwordResetExpiresAt")
-  volunteerRecord               Person?
+  volunteerRecord         Person?
   sessions                Session[]
   accounts                Account[]
-  createdInvites          Invite[]  @relation("CreatedByUser")
-  acceptedInvites         Invite[]  @relation("AcceptedByUser")
-  revokedInvites          Invite[]  @relation("RevokedByUser")
   updatedAt               DateTime  @updatedAt
   createdAt               DateTime  @default(now())
 }
@@ -83,7 +78,6 @@ model Verification {
   id           String   @id @default(uuid()) @db.Uuid
   identifier   String   @unique
   value        String
-  registration Json?
   expiresAt    DateTime
   createdAt    DateTime @default(now())
   updatedAt    DateTime @updatedAt
@@ -94,24 +88,6 @@ model RateLimit {
   key         String @unique
   count       Int
   lastRequest BigInt
-}
-
-model Invite {
-  id                      String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  firstName               String
-  lastName                String?
-  email                   String    @db.Citext
-  message                 String?
-  updatedAt               DateTime  @updatedAt
-  createdAt               DateTime  @default(now())
-  createdBy               User      @relation("CreatedByUser", fields: [createdById], references: [id])
-  createdById             String    @db.Uuid
-  acceptedAt              DateTime?
-  acceptedBy              User?     @relation("AcceptedByUser", fields: [acceptedById], references: [id])
-  acceptedById            String?   @db.Uuid
-  revokedAt               DateTime?
-  revokedBy               User?     @relation("RevokedByUser", fields: [revokedById], references: [id])
-  revokedById             String?   @db.Uuid
 }
 
 // --- Domain models migrated from Airtable ---
@@ -130,7 +106,8 @@ model Neighborhood {
 
 model ZipCode {
   id                       String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  airtableId               String   @unique
+  airtableId               String?  @unique
+  /// The migration enforces unique codes for app-owned rows.
   code                     String?
   plantedPlotCount         Int?
   notYetPlantedPlotCount   Int?
@@ -156,13 +133,13 @@ model NeighborhoodZipCode {
 model Person {
   id         String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
   userId     String?  @unique @db.Uuid
-  airtableId String   @unique
+  airtableId String?  @unique
   firstName  String?
   lastName   String?
-  name       String?
-  email      String?
+  email      String?  @db.Citext
   phone      String?
   homeZipId  String?  @db.Uuid
+  participationAreas String?
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
 
@@ -174,6 +151,7 @@ model Person {
   localZipCodes        PersonZipCode[]
 
   @@index([homeZipId])
+  @@index([email])
 }
 
 model PersonZipCode {
@@ -187,15 +165,17 @@ model PersonZipCode {
 }
 
 model Plant {
-  id            String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  airtableId    String   @unique
-  plantName     String?
-  latinName     String?
-  commonName    String?
-  locations     String?
-  numberPlanted Int?
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
+  id               String   @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
+  airtableId       String   @unique
+  plantName        String?
+  latinName        String?
+  commonName       String?
+  characteristics  String?
+  careInstructions String?
+  locations        String?
+  numberPlanted    Int?
+  createdAt        DateTime @default(now())
+  updatedAt        DateTime @updatedAt
 
   photos                  PlantPhoto[]
   maintenanceRecordPlants MaintenanceRecordPlant[]
@@ -217,12 +197,20 @@ model Partner {
 
 model Plot {
   id                   String    @id @default(dbgenerated("gen_random_uuid()")) @db.Uuid
-  airtableId           String    @unique
+  /// Source record ID for imports, or the old public ID of an app-created plot.
+  airtableId           String?   @unique
   name                 String?
   stage                String?
   permissionStatus     String?
+  permissionAdditionalNote String?
+  staffPermissionNotes String?
+  gardenCareNote       String?
   sunExposure          String?
   environmentalNotes   String?
+  createdById          String? @db.Uuid
+  gardenCareNoteAuthorId String? @db.Uuid
+  permissionAdditionalNoteAuthorId String? @db.Uuid
+  environmentalNotesAuthorId String? @db.Uuid
   submissionId         String?   @unique @db.Uuid
   submissionFingerprint String?
   streetAddress        String?
@@ -237,7 +225,6 @@ model Plot {
   visitIntervalDays    Int?
   estAreaSqFt          Float?
   locationDescription  String?
-  sethsNotes           String?
   geocodeCache         String?
   originalPlantDate    DateTime?
   lastPlant            DateTime?
@@ -253,6 +240,10 @@ model Plot {
   updatedAt            DateTime  @updatedAt
 
   zipCode              ZipCode?                  @relation(fields: [zipCodeId], references: [id], onDelete: SetNull)
+  createdBy            User? @relation("PlotCreator", fields: [createdById], references: [id], onDelete: SetNull)
+  gardenCareNoteAuthor User? @relation("GardenCareNoteAuthor", fields: [gardenCareNoteAuthorId], references: [id], onDelete: SetNull)
+  permissionAdditionalNoteAuthor User? @relation("PermissionAdditionalNoteAuthor", fields: [permissionAdditionalNoteAuthorId], references: [id], onDelete: SetNull)
+  environmentalNotesAuthor User? @relation("EnvironmentalNoteAuthor", fields: [environmentalNotesAuthorId], references: [id], onDelete: SetNull)
   lastVolunteer        Person?                   @relation("PlotLastVolunteer", fields: [lastVolunteerId], references: [id], onDelete: SetNull)
   photos               PlotPhoto[]
   neighborhoods        PlotNeighborhood[]

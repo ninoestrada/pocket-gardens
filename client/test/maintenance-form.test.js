@@ -1,3 +1,4 @@
+import { ApiError } from '../src/api-error.js';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { interact, setupPlotTests, testAccount, waitFor } from './helpers/plot-harness.js';
@@ -23,26 +24,27 @@ test('plant patches identify retained rows and omit their unchanged quantities',
 });
 
 test('maintenance composer recovers interrupted saves', async (t) => {
-  const { Api, dom, mount } = await setupPlotTests(t);
+  const { Api, dom, mount, clearAccountQueries } = await setupPlotTests(t);
   await t.test('observations remain exclusive and another update starts with a fresh draft', async (t) => {
     const plot = { id: 'recPlotObservations', stage: 'active' };
     const create = t.mock.method(Api.maintenance, 'create', async (payload) => ({ data: { ...payload, id: 'saved-observations' } }));
     const view = await mount(t, { initialEntry: `/plots/${plot.id}/updates/new`, queryData: [[['plot', plot.id], plot]] });
     await waitFor(() => assert.equal(view.field('When did this happen?').value, '2026-11-15'));
     assert.equal(dom.window.sessionStorage.getItem(draftKey(plot.id)), null);
-    const quiet = view.field('Nothing stood out');
-    const dry = view.field('Plants look dry');
+    const { getByRole } = view;
+    const quiet = getByRole('checkbox', { name: 'Nothing stood out' });
+    const dry = getByRole('checkbox', { name: 'Plants look dry' });
     const canUnload = () => dom.window.dispatchEvent(new dom.window.Event('beforeunload', { cancelable: true }));
 
     assert.equal(canUnload(), true);
     await interact(() => dry.click());
     assert.equal(canUnload(), false);
     await interact(() => quiet.click());
-    assert.equal(quiet.checked, true);
-    assert.equal(dry.checked, false);
+    assert.equal(quiet.getAttribute('aria-checked'), 'true');
+    assert.equal(dry.getAttribute('aria-checked'), 'false');
     await interact(() => dry.click());
-    assert.equal(quiet.checked, false);
-    assert.equal(dry.checked, true);
+    assert.equal(quiet.getAttribute('aria-checked'), 'false');
+    assert.equal(dry.getAttribute('aria-checked'), 'true');
     await view.click('Add this update');
     await waitFor(() => assert.match(view.container.textContent, /Update saved/));
     assert.equal(canUnload(), true);
@@ -52,8 +54,8 @@ test('maintenance composer recovers interrupted saves', async (t) => {
 
     await view.click('Add another update');
     assert.doesNotMatch(view.container.textContent, /Update saved/);
-    assert.equal(view.field('Plants look dry').checked, false);
-    await interact(() => view.field('Nothing stood out').click());
+    getByRole('checkbox', { name: 'Plants look dry', checked: false });
+    await interact(() => getByRole('checkbox', { name: 'Nothing stood out' }).click());
     await view.click('Add this update');
     await waitFor(() => assert.match(view.container.textContent, /Update saved/));
     const [second] = create.mock.calls[1].arguments;
@@ -151,7 +153,7 @@ test('maintenance composer recovers interrupted saves', async (t) => {
     const first = await mount(t, options);
     await waitFor(() => assert.equal(first.field('When did this happen?').value, '2026-11-15'));
     await first.change('Anything to add?', 'A note for the paused garden');
-    await interact(() => first.field('Watered').click());
+    await interact(() => first.getByRole('checkbox', { name: 'Watered' }).click());
     await first.unmount();
 
     const second = await mount(t, {
@@ -167,15 +169,15 @@ test('maintenance composer recovers interrupted saves', async (t) => {
     assert.equal(create.mock.calls[0].arguments[0].notes, 'A note for the paused garden');
   });
 
-  await t.test('an internal garden link resumes a legacy draft through the public history link', async (t) => {
-    const internalId = '11111111-1111-4111-8111-111111111111';
-    const plot = { id: 'recPlotAlias', stage: 'active' };
-    const legacyKey = draftKey(internalId);
-    const attempt = { submissionId: 'existing-draft', plotId: internalId, notes: 'Keep this note' };
+  await t.test('a legacy garden link migrates a draft to the canonical garden ID', async (t) => {
+    const legacyId = 'recPlotAlias';
+    const plot = { id: '77777777-7777-4777-8777-777777777777', stage: 'active' };
+    const legacyKey = draftKey(legacyId);
+    const attempt = { submissionId: 'existing-draft', plotId: legacyId, notes: 'Keep this note' };
     const draft = { ...attempt, date: '2026-11-15', activity: [], observations: [], plants: [], photos: [], attempt };
     dom.window.sessionStorage.setItem(legacyKey, JSON.stringify(draft));
-    const queryData = [[['plot', internalId], plot], [['plot', plot.id], plot]];
-    const view = await mount(t, { initialEntry: `/plots/${internalId}/updates/new`, queryData });
+    const queryData = [[['plot', legacyId], plot], [['plot', plot.id], plot]];
+    const view = await mount(t, { initialEntry: `/plots/${legacyId}/updates/new`, queryData });
     await waitFor(() => assert.equal(view.field('Anything to add?').value, 'Keep this note'));
     await view.navigate(`/plots/${plot.id}/updates/new`);
     await waitFor(() => assert.equal(view.field('Anything to add?').value, 'Keep this note'));
@@ -224,11 +226,14 @@ test('maintenance composer recovers interrupted saves', async (t) => {
     t.mock.method(Api.assets, 'create', async () => ({ data: { filename: '55555555-aaaa-4555-8555-555555555555.jpg', url: '/upload', headers: {} } }));
     t.mock.method(Api.assets, 'upload', async () => ({}));
     const create = t.mock.method(Api.maintenance, 'create', async (payload) => ({ data: { id: 'photo-save', ...payload } }));
-    const view = await mount(t, { initialEntry: '/plots/recPlotPhoto/updates/new?quick=photo', queryData: [[['plot', plot.id], plot]] });
+    const view = await mount(t, { initialEntry: { pathname: '/plots/recPlotPhoto/updates/new', search: '?quick=photo&source=map', hash: '#visit', state: { gardenReturnKey: 'garden' } }, queryData: [[['plot', plot.id], plot]] });
     await waitFor(() => assert.match(view.container.textContent, /Take or choose photos/));
     await view.upload();
     await waitFor(() => assert.match(view.container.textContent, /Ready to save/));
     await view.click('Add more details');
+    assert.equal(view.location.search, '?source=map');
+    assert.equal(view.location.hash, '#visit');
+    assert.equal(view.location.state.gardenReturnKey, 'garden');
     await waitFor(() => assert.equal(view.field('Anything to add?').value, ''));
     await view.change('Anything to add?', 'New growth');
     await view.submit();
@@ -329,8 +334,8 @@ test('maintenance composer recovers interrupted saves', async (t) => {
     t.mock.method(Api.plants, 'index', async () => ({ data: [{ id: plantId, plantName: 'Golden yarrow' }], headers: {} }));
     const create = t.mock.method(Api.maintenance, 'create', async (payload) => ({ data: { id: 'plant-save', ...payload } }));
     const view = await mount(t, { initialEntry: '/plots/recPlotPlants/updates/new', queryData: [[['plot', plot.id], plot]] });
-    await waitFor(() => assert.ok(view.field('Planted')));
-    await interact(() => view.field('Planted').click());
+    const planted = await waitFor(() => view.getByRole('checkbox', { name: 'Planted' }));
+    await interact(() => planted.click());
     await view.change('Find a plant', 'Golden');
     await waitFor(() => assert.match(dom.window.document.body.textContent, /Golden yarrow/));
     await view.selectPlantOption('Golden yarrow');
@@ -342,7 +347,7 @@ test('maintenance composer recovers interrupted saves', async (t) => {
 
   await t.test('untouched edits follow the latest version and only changed drafts are restored', async (t) => {
     const plot = { id: 'recPlotFreshEdit', stage: 'active' };
-    const record = { id: 'fresh-edit', gardenId: plot.id, version: 1, date: null, notes: 'First version', activity: [], observations: [], photos: [], plants: [] };
+    const record = { id: 'fresh-edit', plotId: plot.id, version: 1, date: null, notes: 'First version', activity: [], observations: [], photos: [], plants: [] };
     const key = draftKey(plot.id, record.id);
     const queryKey = ['maintenance-record', record.id];
     const initialEntry = `/plots/${plot.id}/updates/${record.id}/edit`;
@@ -370,7 +375,7 @@ test('maintenance composer recovers interrupted saves', async (t) => {
 
   await t.test('legacy edits submit only changed fields and preserve the undated record', async (t) => {
     const plot = { id: 'recPlotLegacy', stage: 'archived' };
-    const record = { id: 'legacy', gardenId: plot.id, version: 1, date: null, notes: null, activity: [], observations: [], photos: [], plants: [] };
+    const record = { id: 'legacy', plotId: plot.id, version: 1, date: null, notes: null, activity: [], observations: [], photos: [], plants: [] };
     const update = t.mock.method(Api.maintenance, 'update', async (id, payload) => ({ data: { ...record, ...payload, id, version: 2 } }));
     const view = await mount(t, { initialEntry: '/plots/recPlotLegacy/updates/legacy/edit', queryData: [[['plot', plot.id], plot], [['maintenance-record', record.id], record]] });
     await waitFor(() => assert.equal(view.field('When did this happen?').value, ''));
@@ -388,7 +393,7 @@ test('maintenance composer recovers interrupted saves', async (t) => {
 
   await t.test('focusing an imported zero quantity does not correct it unintentionally', async (t) => {
     const plot = { id: 'recPlotLegacyQuantity', stage: 'active' };
-    const record = { id: 'legacy-quantity', gardenId: plot.id, version: 1, date: null, activity: ['Planted'], observations: [], notes: 'Imported note', photos: [], plants: [{ id: 'legacy-row', plantId: 'poppy', name: 'Poppy', quantity: 0 }] };
+    const record = { id: 'legacy-quantity', plotId: plot.id, version: 1, date: null, activity: ['Planted'], observations: [], notes: 'Imported note', photos: [], plants: [{ id: 'legacy-row', plantId: 'poppy', name: 'Poppy', quantity: 0 }] };
     const update = t.mock.method(Api.maintenance, 'update', async (_id, payload) => ({ data: { ...record, ...payload } }));
     const view = await mount(t, {
       initialEntry: `/plots/${plot.id}/updates/${record.id}/edit`,
@@ -405,7 +410,7 @@ test('maintenance composer recovers interrupted saves', async (t) => {
 
   await t.test('community contributors cannot open the edit form for their updates', async (t) => {
     const plot = { id: 'recPlotAlpha', stage: 'active' };
-    const record = { id: 'community-update', gardenId: plot.id, version: 1, date: null, activity: [], observations: [], photos: [], plants: [] };
+    const record = { id: 'community-update', plotId: plot.id, version: 1, date: null, activity: [], observations: [], photos: [], plants: [] };
     const capabilities = (await Api.maintenance.capabilities()).data;
     const view = await mount(t, {
       initialEntry: `/plots/${plot.id}/updates/${record.id}/edit`,
@@ -417,7 +422,7 @@ test('maintenance composer recovers interrupted saves', async (t) => {
 
   await t.test('an unchanged imported future date permits a note-only correction through native validation', async (t) => {
     const plot = { id: 'recPlotFutureLegacy', stage: 'active' };
-    const record = { id: 'future-legacy', gardenId: plot.id, version: 1, date: '2998-01-01', notes: 'Imported note', activity: [], observations: [], photos: [], plants: [] };
+    const record = { id: 'future-legacy', plotId: plot.id, version: 1, date: '2998-01-01', notes: 'Imported note', activity: [], observations: [], photos: [], plants: [] };
     const update = t.mock.method(Api.maintenance, 'update', async (id, payload) => ({ data: { ...record, ...payload, id, version: 2 } }));
     const view = await mount(t, { initialEntry: `/plots/${plot.id}/updates/${record.id}/edit`, queryData: [[['plot', plot.id], plot], [['maintenance-record', record.id], record]] });
     await waitFor(() => assert.equal(view.field('When did this happen?').value, record.date));
@@ -433,7 +438,7 @@ test('maintenance composer recovers interrupted saves', async (t) => {
 
   await t.test('changing an imported date still rejects future dates and permits a valid correction', async (t) => {
     const plot = { id: 'recPlotCorrectDate', stage: 'active' };
-    const record = { id: 'correct-date', gardenId: plot.id, version: 1, date: '2998-01-01', notes: 'Imported note', activity: [], observations: [], photos: [], plants: [] };
+    const record = { id: 'correct-date', plotId: plot.id, version: 1, date: '2998-01-01', notes: 'Imported note', activity: [], observations: [], photos: [], plants: [] };
     const update = t.mock.method(Api.maintenance, 'update', async (id, payload) => ({ data: { ...record, ...payload, id, version: 2 } }));
     const view = await mount(t, { initialEntry: `/plots/${plot.id}/updates/${record.id}/edit`, queryData: [[['plot', plot.id], plot], [['maintenance-record', record.id], record]] });
     await waitFor(() => assert.equal(view.field('When did this happen?').value, record.date));
@@ -451,8 +456,8 @@ test('maintenance composer recovers interrupted saves', async (t) => {
 
   await t.test('a version conflict keeps the draft until the user chooses to reload', async (t) => {
     const plot = { id: 'recPlotConflict', stage: 'active' };
-    const record = { id: 'conflict', gardenId: plot.id, version: 1, date: '2026-09-02', notes: 'Original', activity: [], observations: [], photos: [], plants: [] };
-    t.mock.method(Api.maintenance, 'update', async () => { throw Object.assign(new Error('Conflict'), { response: { status: 409, data: { message: 'Changed by another editor' } } }); });
+    const record = { id: 'conflict', plotId: plot.id, version: 1, date: '2026-09-02', notes: 'Original', activity: [], observations: [], photos: [], plants: [] };
+    t.mock.method(Api.maintenance, 'update', async () => { throw new ApiError('Changed by another editor', { status: 409 }); });
     t.mock.method(Api.maintenance, 'get', async () => ({ data: { ...record, version: 2, notes: 'Latest saved note' } }));
     const view = await mount(t, { initialEntry: '/plots/recPlotConflict/updates/conflict/edit', queryData: [[['plot', plot.id], plot], [['maintenance-record', record.id], record]] });
     await waitFor(() => assert.equal(view.field('Anything to add?').value, 'Original'));
@@ -472,7 +477,7 @@ test('maintenance composer recovers interrupted saves', async (t) => {
 
   await t.test('an unlinked imported update cannot be edited under another garden', async (t) => {
     const plot = { id: 'recPlotUnlinked', stage: 'active' };
-    const record = { id: 'unlinked', gardenId: null, version: 1, date: null, notes: 'Imported', activity: [], observations: [], photos: [], plants: [] };
+    const record = { id: 'unlinked', plotId: null, version: 1, date: null, notes: 'Imported', activity: [], observations: [], photos: [], plants: [] };
     const view = await mount(t, { initialEntry: `/plots/${plot.id}/updates/${record.id}/edit`, queryData: [[['plot', plot.id], plot], [['maintenance-record', record.id], record]] });
     await waitFor(() => assert.match(view.container.textContent, /This update is no longer available in this garden/));
     assert.equal(view.container.querySelector('form'), null);
@@ -480,7 +485,7 @@ test('maintenance composer recovers interrupted saves', async (t) => {
 
   await t.test('moving an uploaded photo also moves its preview', async (t) => {
     const plot = { id: 'recPlotOrder', stage: 'active' };
-    const record = { id: 'photo-order', gardenId: plot.id, version: 1, date: '2026-09-02', notes: 'Evidence', activity: [], observations: [], photos: [{ id: 'existing', url: '/existing.jpg' }], plants: [] };
+    const record = { id: 'photo-order', plotId: plot.id, version: 1, date: '2026-09-02', notes: 'Evidence', activity: [], observations: [], photos: [{ id: 'existing', url: '/existing.jpg' }], plants: [] };
     t.mock.method(Api.assets, 'create', async () => ({ data: { filename: 'new.jpg', url: '/upload', headers: {} } }));
     t.mock.method(Api.assets, 'upload', async () => ({}));
     const view = await mount(t, { initialEntry: `/plots/${plot.id}/updates/${record.id}/edit`, queryData: [[['plot', plot.id], plot], [['maintenance-record', record.id], record]] });
@@ -496,7 +501,7 @@ test('maintenance composer recovers interrupted saves', async (t) => {
 
   await t.test('removing existing photos requires saved-edit confirmation and reports pending erasure', async (t) => {
     const plot = { id: 'recPlotRemove', stage: 'active' };
-    const record = { id: 'remove-photo', gardenId: plot.id, version: 1, date: '2026-09-02', notes: 'Evidence', activity: [], observations: [], photos: [{ id: 'photo-one', url: '/photo.jpg' }], plants: [] };
+    const record = { id: 'remove-photo', plotId: plot.id, version: 1, date: '2026-09-02', notes: 'Evidence', activity: [], observations: [], photos: [{ id: 'photo-one', url: '/photo.jpg' }], plants: [] };
     let fail = true;
     const update = t.mock.method(Api.maintenance, 'update', async (_id, payload) => {
       if (fail) {
@@ -560,7 +565,7 @@ test('maintenance composer recovers interrupted saves', async (t) => {
   await t.test('a conflicting create stays recoverable without resending the same submission ID', async (t) => {
     const plot = { id: 'recPlotCreateConflict', stage: 'active' };
     const create = t.mock.method(Api.maintenance, 'create', async () => {
-      throw Object.assign(new Error('Conflict'), { response: { status: 409, data: { message: 'This draft was saved with different values.' } } });
+      throw new ApiError('This draft was saved with different values.', { status: 409 });
     });
     const view = await mount(t, { initialEntry: `/plots/${plot.id}/updates/new`, queryData: [[['plot', plot.id], plot]] });
     await waitFor(() => assert.ok(view.field('Anything to add?')));
@@ -578,11 +583,11 @@ test('maintenance composer recovers interrupted saves', async (t) => {
 
   await t.test('discarding a conflicted edit picks up the current version', async (t) => {
     const plot = { id: 'recPlotDiscardConflict', stage: 'active' };
-    const record = { id: 'discard-conflict', gardenId: plot.id, version: 1, date: '2026-09-02', notes: 'Original', activity: [], observations: [], photos: [], plants: [] };
+    const record = { id: 'discard-conflict', plotId: plot.id, version: 1, date: '2026-09-02', notes: 'Original', activity: [], observations: [], photos: [], plants: [] };
     const latest = { ...record, version: 2, notes: 'Latest saved note' };
     t.mock.method(Api.maintenance, 'get', async () => ({ data: latest }));
     const update = t.mock.method(Api.maintenance, 'update', async (_id, payload) => {
-      if (payload.version === 1) throw Object.assign(new Error('Conflict'), { response: { status: 409, data: { message: 'Changed by another editor' } } });
+      if (payload.version === 1) throw new ApiError('Changed by another editor', { status: 409 });
       return { data: { ...latest, ...payload, version: 3 } };
     });
     const view = await mount(t, {
@@ -604,8 +609,8 @@ test('maintenance composer recovers interrupted saves', async (t) => {
 
   await t.test('a deleted edit remains recoverable and can be discarded after returning', async (t) => {
     const plot = { id: 'recPlotDeletedEdit', stage: 'active' };
-    const record = { id: 'deleted-edit', gardenId: plot.id, version: 1, date: null, notes: 'Saved note', activity: [], observations: [], photos: [], plants: [] };
-    const deleted = Object.assign(new Error('Deleted'), { response: { status: 404 } });
+    const record = { id: 'deleted-edit', plotId: plot.id, version: 1, date: null, notes: 'Saved note', activity: [], observations: [], photos: [], plants: [] };
+    const deleted = new ApiError('Deleted', { status: 404 });
     t.mock.method(Api.maintenance, 'update', async () => { throw deleted; });
     t.mock.method(Api.maintenance, 'get', async () => { throw deleted; });
     const initialEntry = `/plots/${plot.id}/updates/${record.id}/edit`;
@@ -634,12 +639,12 @@ test('maintenance composer recovers interrupted saves', async (t) => {
 
   await t.test('deleted edits are private to their original administrator', async (t) => {
     const plot = { id: 'recPlotPrivateDraft', stage: 'active' };
-    const record = { id: 'private-edit', gardenId: plot.id, version: 1, activity: [], observations: [], photos: [], plants: [] };
+    const record = { id: 'private-edit', plotId: plot.id, version: 1, activity: [], observations: [], photos: [], plants: [] };
     const key = draftKey(plot.id, record.id);
     const draft = { ...draftFromRecord(record), notes: 'Unpublished correction' };
     dom.window.sessionStorage.setItem(key, JSON.stringify(draft));
     const lookup = t.mock.method(Api.maintenance, 'get', async () => {
-      throw Object.assign(new Error('Deleted'), { response: { status: 404 } });
+      throw new ApiError('Deleted', { status: 404 });
     });
     const options = {
       initialEntry: `/plots/${plot.id}/updates/${record.id}/edit`,
@@ -679,7 +684,7 @@ test('maintenance composer recovers interrupted saves', async (t) => {
   await t.test('a deleted create attempt can be discarded and replaced with a new update', async (t) => {
     const plot = { id: 'recPlotDeletedAttempt', stage: 'active' };
     const create = t.mock.method(Api.maintenance, 'create', async (payload) => {
-      if (payload.notes === 'Deleted visit') throw Object.assign(new Error('Deleted'), { response: { status: 410, data: { message: 'This update was deleted.' } } });
+      if (payload.notes === 'Deleted visit') throw new ApiError('This update was deleted.', { status: 410 });
       return { data: { ...payload, id: 'new-visit' } };
     });
     const view = await mount(t, {
@@ -699,5 +704,31 @@ test('maintenance composer recovers interrupted saves', async (t) => {
     await view.submit();
     await waitFor(() => assert.match(view.container.textContent, /Update saved/));
     assert.notEqual(create.mock.calls[0].arguments[0].submissionId, create.mock.calls[1].arguments[0].submissionId);
+  });
+
+  await t.test('confirmed save still invalidates public history and garden details after an account change without caching the private record', async (t) => {
+    const plot = { id: 'recPlotSaveAccountChange', stage: 'active' };
+    const saving = Promise.withResolvers();
+    t.after(() => saving.resolve());
+    const getPlot = t.mock.method(Api.plots, 'get', async () => ({ data: plot }));
+    const create = t.mock.method(Api.maintenance, 'create', async (payload) => {
+      await saving.promise;
+      return { data: { ...payload, id: 'saved-after-auth-change' } };
+    });
+    const view = await mount(t, {
+      initialEntry: `/plots/${plot.id}/updates/new`,
+      queryData: [[['plot', plot.id], plot]],
+    });
+    await waitFor(() => view.field('Anything to add?'));
+    await view.change('Anything to add?', 'Watered beds');
+    await view.submit();
+    await waitFor(() => assert.equal(create.mock.calls.length, 1));
+    await interact(() => clearAccountQueries(view.client));
+    view.client.setQueryData(['maintenance', plot.id], { pages: [{ records: [], nextOffset: undefined }], pageParams: [0] });
+    assert.equal(getPlot.mock.calls.length, 0);
+    await interact(() => saving.resolve());
+    await waitFor(() => assert.equal(view.client.getQueryState(['maintenance', plot.id]).isInvalidated, true));
+    await waitFor(() => assert.equal(getPlot.mock.calls.length, 1));
+    assert.equal(view.client.getQueryData(['maintenance-record', 'saved-after-auth-change']), undefined);
   });
 });

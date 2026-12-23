@@ -1,9 +1,10 @@
+import { StatusCodes } from 'http-status-codes';
 import crypto from 'node:crypto';
 import { z } from 'zod';
 import { requireMaintenanceCreator, validateNewVisit } from '#lib/maintenance-policy.js';
-import { maintenanceFingerprint, replayMaintenanceCreate, transactionRolledBack } from '#lib/maintenance-save.js';
-import { PhotoUploadError } from '#lib/photo-upload.js';
-import { cleanupPhotoObjects } from '#lib/photos.js';
+import { maintenanceFingerprint, replayMaintenanceCreate } from '#lib/maintenance-save.js';
+import { ValidationError } from '#lib/validation-error.js';
+import { cleanupFailedPhotoCopies, cleanupPhotoObjects } from '#lib/photos.js';
 import { findPlotByPublicId } from '#models/plot.js';
 import {
   findMaintenanceRecordById, formatMaintenanceRecord, maintenanceRecordFieldsFromBody,
@@ -17,10 +18,17 @@ export default async function (fastify) {
     schema: {
       description: 'Creates a visit, safely replaying the same submitted draft.',
       body: MaintenanceRecordCreateSchema,
-      response: { 200: MaintenanceRecordSchema, 201: MaintenanceRecordSchema, 409: z.object({ message: z.string() }), 410: z.object({ message: z.string() }), 422: fastify.ValidationErrorSchema },
+      response: {
+        ...fastify.authResponses,
+        [StatusCodes.OK]: MaintenanceRecordSchema,
+        [StatusCodes.CREATED]: MaintenanceRecordSchema,
+        [StatusCodes.CONFLICT]: z.object({ message: z.string() }),
+        [StatusCodes.GONE]: z.object({ message: z.string() }),
+        [StatusCodes.UNPROCESSABLE_ENTITY]: fastify.ValidationErrorSchema,
+      },
     },
   }, async (request, reply) => {
-    if (await replayMaintenanceCreate(fastify.prisma, request.body, reply)) return;
+    if (await replayMaintenanceCreate(fastify.prisma, request.body, reply)) return reply;
     const contributor = request.user?.canContribute ? request.user : null;
     const copied = [];
     let callbackCompleted = false;
@@ -28,7 +36,7 @@ export default async function (fastify) {
       const record = await fastify.prisma.$transaction(async (tx) => {
         const { plotId, ...body } = request.body;
         const plot = await findPlotByPublicId(tx, plotId, { select: { id: true, stage: true } });
-        if (!plot) throw new PhotoUploadError('Garden not found', 'plotId');
+        if (!plot) throw new ValidationError('plotId', 'Garden not found');
         validateNewVisit(plot, body);
         const created = await tx.maintenanceRecord.create({
           data: {
@@ -52,10 +60,10 @@ export default async function (fastify) {
         return saved;
       }, { timeout: 60000 });
       await cleanupPhotoObjects((request.body.photos ?? []).map(({ upload }) => `_uploads/${upload}`), request.log);
-      return reply.code(201).send(formatMaintenanceRecord(record));
+      return reply.code(StatusCodes.CREATED).send(formatMaintenanceRecord(record));
     } catch (error) {
-      if (!callbackCompleted || transactionRolledBack(error)) await cleanupPhotoObjects(copied, request.log);
-      if (await replayMaintenanceCreate(fastify.prisma, request.body, reply)) return;
+      await cleanupFailedPhotoCopies(copied, request.log, { error, callbackCompleted });
+      if (await replayMaintenanceCreate(fastify.prisma, request.body, reply)) return reply;
       throw error;
     }
   });

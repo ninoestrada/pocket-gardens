@@ -5,8 +5,10 @@ import { act, createElement as h } from 'react';
 import { JSDOM } from 'jsdom';
 import { createServer } from 'vite';
 
-export const draftStorageKey = 'pocket-gardens:plot-draft:v1';
+import { plotDraftKey } from '../../src/Plots/plot-form.js';
+
 export const testAccount = 'maintenance-test-account';
+export const draftStorageKey = plotDraftKey(testAccount);
 
 export async function interact (action) {
   await act(async () => { await action(); });
@@ -29,9 +31,10 @@ export async function setupPlotTests (t) {
   const globals = Object.fromEntries([
     'window', 'document', 'Document', 'navigator', 'HTMLElement', 'HTMLInputElement',
     'HTMLTextAreaElement', 'HTMLSelectElement', 'Element', 'ShadowRoot', 'Node',
-    'CustomEvent', 'File',
+    'devicePixelRatio', 'MouseEvent', 'WheelEvent', 'KeyboardEvent', 'CustomEvent', 'File', 'FormData', 'MutationObserver',
   ].map((key) => [key, dom.window[key]]));
   Object.assign(globals, {
+    matchMedia: (query) => dom.window.matchMedia(query),
     ResizeObserver: class { observe () {} unobserve () {} disconnect () {} },
     getComputedStyle: dom.window.getComputedStyle.bind(dom.window),
     requestAnimationFrame: dom.window.requestAnimationFrame.bind(dom.window),
@@ -54,9 +57,11 @@ export async function setupPlotTests (t) {
   const revokePreview = t.mock.method(URL, 'revokeObjectURL', () => {});
   // Import the client renderer after installing the DOM so React enables input events.
   const { createRoot } = await import('react-dom/client');
-  const { MantineProvider } = await import('@mantine/core');
+  const { within } = await import('@testing-library/react');
+  const { DEFAULT_THEME, MantineProvider } = await import('@mantine/core');
   const { ModalsProvider } = await import('@mantine/modals');
-  const { QueryClient, QueryClientProvider } = await import('@tanstack/react-query');
+  const { createQueryClient } = await import('../../src/query-client.js');
+  const { QueryClientProvider } = await import('@tanstack/react-query');
   const { MemoryRouter, Route, Routes, useLocation, useNavigate } = await import('react-router');
   const { createHead, UnheadProvider } = await import('@unhead/react/server');
   const vite = await createServer({
@@ -66,20 +71,39 @@ export async function setupPlotTests (t) {
   });
   t.after(() => vite.close());
   const { default: PlotForm } = await vite.ssrLoadModule('/src/Plots/PlotForm.jsx');
+  const { default: PlotEditForm } = await vite.ssrLoadModule('/src/Plots/PlotEditForm.jsx');
+  const { default: PlotSign } = await vite.ssrLoadModule('/src/Plots/PlotSign.jsx');
   const { default: Home } = await vite.ssrLoadModule('/src/Home.jsx');
   const { default: PhotoInput } = await vite.ssrLoadModule('/src/Components/PhotoInput.jsx');
   const { default: MaintenanceForm } = await vite.ssrLoadModule('/src/Maintenance/MaintenanceForm.jsx');
   const { default: Api } = await vite.ssrLoadModule('/src/Api.js');
-  const { authContext } = await vite.ssrLoadModule('/src/AuthContext.js');
+  const { AuthContext } = await vite.ssrLoadModule('/src/AuthContext.js');
+  const { clearAccountQueries } = await vite.ssrLoadModule('/src/auth-session.js');
+  t.mock.method(Api.plots, 'getForEdit', async (...args) => {
+    const { data } = await Api.plots.get(...args);
+    return { data: { ...data, editableFields: ['Pocket Garden Name', 'Location Description', 'permissionStatus', 'permissionAdditionalNote', 'staffPermissionNotes', 'gardenCareNote', 'environmentalNotes'] } };
+  });
+  t.mock.method(Api.plots, 'editAccess', async () => ({ data: { canEdit: false } }));
   t.mock.method(Api.maintenance, 'capabilities', async () => ({ data: { canCreate: true, canManage: true, today: '2026-11-15', activities: ['Watered', 'Planted'], observations: ['Nothing stood out', 'Plants look dry'] } }));
   t.mock.method(Api.plots, 'capabilities', async () => ({ data: { canCreatePlot: true, canAssignCarers: true } }));
   // Keep real modal portals so the plant form is outside the garden form in
   // the DOM. Disable animations, which are outside these interaction checks.
-  const theme = { components: { Modal: { defaultProps: { transitionProps: { duration: 0 } } } } };
+  const theme = {
+    components: {
+      Modal: { defaultProps: { transitionProps: { duration: 0 } } },
+      Drawer: { defaultProps: { transitionProps: { duration: 0 } } },
+    },
+  };
 
-  async function mount (test, { queryData = [], initialEntry = '/plots/new', showHome = false, canCreatePlot = true, canAssignCarers = canCreatePlot, account = testAccount } = {}) {
-    const client = new QueryClient({ defaultOptions: { queries: { retry: false, staleTime: Infinity }, mutations: { gcTime: Infinity } } });
-    client.setQueryData(['plots', 'capabilities'], { canCreatePlot, canAssignCarers });
+  function mockDesktop (test) {
+    const matchMedia = dom.window.matchMedia;
+    const desktop = `(min-width: ${DEFAULT_THEME.breakpoints.md})`;
+    test.mock.method(dom.window, 'matchMedia', (media) => ({ ...matchMedia(media), matches: media === desktop }));
+  }
+
+  async function mount (test, { queryData = [], initialEntry = '/plots/new', showHome = false, canCreatePlot = true, canAssignCarers = canCreatePlot, account = testAccount, user = account ? { id: account } : null, profileError, refetchProfile, staleTime = Infinity } = {}) {
+    const client = createQueryClient({ queries: { retry: false, staleTime, gcTime: Infinity }, mutations: { gcTime: Infinity } });
+    client.setQueryData(['plot-capabilities'], { canCreatePlot, canAssignCarers });
     for (const [key, data] of queryData) client.setQueryData(key, data);
     const container = dom.window.document.createElement('div');
     dom.window.document.body.appendChild(container);
@@ -91,6 +115,8 @@ export async function setupPlotTests (t) {
       await interact(() => root.unmount());
       client.clear();
       container.remove();
+      // React Query can have notifications queued before the observers unmount.
+      await interact(() => delay(0));
     }
     test.after(unmount);
     let navigate;
@@ -102,25 +128,25 @@ export async function setupPlotTests (t) {
       path = location.pathname;
       return null;
     }
-    await interact(() => root.render(h(QueryClientProvider, { client },
+    const head = createHead();
+    const render = (currentUser) => interact(() => root.render(h(QueryClientProvider, { client },
       h(MantineProvider, { theme },
-        h(authContext.Provider, { value: { user: account ? { id: account } : null, isPending: false } },
-          h(ModalsProvider, null, h(UnheadProvider, { value: createHead() },
+        h(AuthContext, { value: { user: currentUser, isPending: false, profileError, refetchProfile } },
+          h(ModalsProvider, null, h(UnheadProvider, { value: head },
             h(MemoryRouter, { initialEntries: [initialEntry] },
               h(Location),
               h(Routes, null,
                 h(Route, { path: '/plots/new', element: h(PlotForm) }),
+                h(Route, { path: '/plots/:plotId/edit', element: h(PlotEditForm) }),
+                h(Route, { path: '/plots/:plotId/sign', element: h(PlotSign) }),
                 h(Route, { path: '/plots/:plotId/updates/new', element: h(MaintenanceForm) }),
                 h(Route, { path: '/plots/:plotId/updates/:recordId/edit', element: h(MaintenanceForm) }),
                 h(Route, { path: '/photo-input', element: h(PhotoInput, { label: 'Profile photo' }) }),
                 showHome && h(Route, { path: '/plots/:plotId', element: h(Home) }),
                 h(Route, { path: '*', element: showHome ? h(Home) : h('div', null, 'Map or saved garden') }))))))))));
-    const field = (label) => {
-      const element = [...dom.window.document.querySelectorAll('label')].find((element) => element.textContent.replace(/\s*\*$/, '').trim() === label);
-      const input = element && dom.window.document.getElementById(element.htmlFor);
-      assert.ok(input, `Field not found: ${label}`);
-      return input;
-    };
+    await render(user);
+    const { getByLabelText } = within(dom.window.document.body);
+    const field = (label) => getByLabelText((text) => text.replace(/\s*\*$/, '').trim() === label, { selector: 'input, textarea, select' });
     const button = (text) => {
       const element = [...dom.window.document.querySelectorAll('button, a')].find((element) => element.textContent.trim() === text || element.getAttribute('aria-label') === text);
       assert.ok(element, `Button not found: ${text}`);
@@ -131,7 +157,9 @@ export async function setupPlotTests (t) {
       container,
       field,
       button,
+      getByRole: within(container).getByRole,
       unmount,
+      switchAccount: id => render({ id }),
       get path () { return path; },
       get location () { return location; },
       navigate: (path, options) => interact(() => navigate(path, options)),
@@ -163,5 +191,5 @@ export async function setupPlotTests (t) {
     };
   }
 
-  return { dom, Api, mount, revokePreview, readDraft: () => JSON.parse(dom.window.sessionStorage.getItem(draftStorageKey)) };
+  return { dom, Api, mount, clearAccountQueries, mockDesktop, revokePreview, readDraft: (account = testAccount) => JSON.parse(dom.window.sessionStorage.getItem(plotDraftKey(account))) };
 }

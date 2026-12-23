@@ -1,12 +1,7 @@
+import { StatusCodes } from 'http-status-codes';
 import s3 from '#lib/s3.js';
 import { maxPhotoBytes, photoTypes } from '#lib/upload-policy.js';
-
-export class PhotoUploadError extends Error {
-  constructor (message, field) {
-    super(message);
-    this.validation = [{ params: { issue: { path: [field], message } } }];
-  }
-}
+import { ValidationError } from '#lib/validation-error.js';
 
 function imageType (bytes) {
   if (bytes.subarray(0, 3).equals(Buffer.from([0xff, 0xd8, 0xff]))) return 'image/jpeg';
@@ -22,7 +17,7 @@ function imageType (bytes) {
 export async function validatePhotoUpload (filename, field) {
   const key = `_uploads/${filename}`;
   const object = await s3.headObject(key);
-  const invalid = (message) => new PhotoUploadError(message, field);
+  const invalid = (message) => new ValidationError(field, message);
   if (!object) {
     throw invalid('This photo is missing. Reattach it or continue without a photo.');
   }
@@ -31,7 +26,7 @@ export async function validatePhotoUpload (filename, field) {
   try {
     header = await s3.readObjectHeader(key, object.ETag);
   } catch (error) {
-    if (error.$metadata?.httpStatusCode === 412) throw invalid('The photo changed while saving. Reattach it and try again.');
+    if (error.$metadata?.httpStatusCode === StatusCodes.PRECONDITION_FAILED) throw invalid('The photo changed while saving. Reattach it and try again.');
     throw error;
   }
   const type = imageType(header);

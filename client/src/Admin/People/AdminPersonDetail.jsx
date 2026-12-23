@@ -1,183 +1,146 @@
-import { Link, useParams, useSearchParams } from 'react-router';
+import { Link, useLocation, useParams, useSearchParams } from 'react-router';
 import { Anchor, Button, Container, Group, Loader, Table, Text, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import { Head } from '@unhead/react';
+import { useHead } from '@unhead/react';
 
-import Api from 'src/Api';
+import AdminQueryStatus from 'src/Admin/AdminQueryStatus';
+import { participationOptions, personQueryOptions } from './people-queries';
+import OffsetPagination from 'src/Admin/OffsetPagination';
+import { parsePageParam } from 'src/Admin/admin-pagination';
 
 function AdminPersonDetail () {
+  useHead({ title: 'Person Detail' });
   const { id } = useParams();
   const [searchParams] = useSearchParams();
-  const historyPage = Math.max(1, parseInt(searchParams.get('page') ?? '1', 10) || 1);
-  const historyPageSize = 25;
-  const historyOffset = (historyPage - 1) * historyPageSize;
+  const { state: locationState } = useLocation();
+  const peopleListState = locationState?.peopleListQueryString
+    ? { peopleListQueryString: locationState.peopleListQueryString }
+    : undefined;
+  const backToPeople = {
+    pathname: '/admin/people',
+    search: locationState?.peopleListQueryString ?? '',
+  };
+  const historyPage = parsePageParam(searchParams);
+  const personQuery = useQuery(personQueryOptions(id));
+  const history = useQuery(participationOptions(id, historyPage));
+  const maintenanceRecords = history.isError ? undefined : history.data;
+  const person = personQuery.data;
 
-  const { data: person, isLoading, isError } = useQuery({
-    queryKey: ['people', id],
-    queryFn: async () => {
-      const response = await Api.people.get(id);
-      return response.data;
-    },
-  });
-
-  const {
-    data: maintenanceRecords,
-    isLoading: isHistoryLoading,
-    isError: isHistoryError,
-    refetch: refetchHistory,
-  } = useQuery({
-    queryKey: ['maintenanceRecords', id, historyPage],
-    queryFn: async ({ signal }) => {
-      const response = await Api.maintenance.index({ volunteerId: id, offset: historyOffset, pageSize: historyPageSize }, signal);
-      return {
-        records: response.data,
-        hasMore: response.headers['x-next-offset'] != null,
-      };
-    },
-  });
-
-  if (isLoading) {
-    return (
-      <Container>
-        <Loader />
-      </Container>
-    );
+  if (personQuery.isLoading) {
+    return <Container><Loader /></Container>;
   }
 
-  if (isError) {
+  if (!person || personQuery.isError) {
     return (
       <Container>
-        <Text>Unable to load person.</Text>
-        <Anchor component={Link} to='/admin/people'>Back to People</Anchor>
+        <AdminQueryStatus query={personQuery} message='Unable to load person.' />
+        <Anchor component={Link} to={backToPeople}>Back to People</Anchor>
       </Container>
     );
   }
 
   return (
-    <>
-      <Head>
-        <title>Person Detail</title>
-      </Head>
-      <Container>
-        <Anchor component={Link} to='/admin/people'>Back to People</Anchor>
-        <Title mb='md'>{person.name || [person.firstName, person.lastName].filter(Boolean).join(' ') || 'Unnamed Person'}</Title>
-        <Text>Email: {person.email || 'Not provided'}</Text>
-        <Text>Phone: {person.phone || 'Not provided'}</Text>
-        <Text>Home ZIP Code: {person.homeZipCode || 'Not provided'}</Text>
+    <Container>
+      <Anchor component={Link} to={backToPeople}>Back to People</Anchor>
+      <Group justify='space-between' mb='md'>
+        <Title>{[person.firstName?.trim(), person.lastName?.trim()].filter(Boolean).join(' ') || 'Unnamed Person'}</Title>
+        <Button component={Link} to='edit' state={peopleListState}>
+          Edit Person
+        </Button>
+      </Group>
+      {locationState?.personSaved && (
+        <Text role='status' mb='md'>Person saved.</Text>
+      )}
+      <Text>Email: {person.email || 'Not provided'}</Text>
+      <Text>Phone: {person.phone || 'Not provided'}</Text>
+      <Text>ZIP code: {person.homeZipCode || 'Not provided'}</Text>
+      <Text>Areas usually around: {person.participationAreas || 'Not provided'}</Text>
 
-        <Title order={2} mt='lg' mb='sm'>Assigned Plots</Title>
+      <Title order={2} mt='lg' mb='sm'>Account</Title>
+      {person.account
+        ? (
+          <Group>
+            <Text>Linked account: {person.account.email}</Text>
+            <Anchor component={Link} to={`/admin/users/${person.account.id}`}>View Account</Anchor>
+          </Group>
+          )
+        : (
+          <Text>No linked account.</Text>
+          )}
 
+      <Title order={2} mt='lg' mb='sm'>Assigned Plots</Title>
+
+      <Table.ScrollContainer>
+        <Table striped highlightOnHover>
+          <Table.Thead>
+            <Table.Tr>
+              <Table.Th>Name</Table.Th>
+              <Table.Th>Address</Table.Th>
+              <Table.Th>Stage</Table.Th>
+            </Table.Tr>
+          </Table.Thead>
+          <Table.Tbody>
+            {person.assignedPlots.length === 0 &&
+              <Table.Tr>
+                <Table.Td colSpan={3}>
+                  No assigned plots.
+                </Table.Td>
+              </Table.Tr>}
+            {person.assignedPlots.map((plot) => (
+              <Table.Tr key={plot.id}>
+                <Table.Td>{plot.name || 'Unnamed Plot'}</Table.Td>
+                <Table.Td>{plot.streetAddress || 'Not provided'}</Table.Td>
+                <Table.Td>{plot.stage || 'Not provided'}</Table.Td>
+              </Table.Tr>
+            ))}
+          </Table.Tbody>
+        </Table>
+      </Table.ScrollContainer>
+
+      <Title order={2} mt='lg' mb='sm'>Participation History</Title>
+
+      {history.isLoading && <Loader />}
+      <AdminQueryStatus query={history} message='Unable to load participation history.' />
+
+      {maintenanceRecords && (
         <Table.ScrollContainer>
           <Table striped highlightOnHover>
             <Table.Thead>
               <Table.Tr>
-                <Table.Th>Name</Table.Th>
-                <Table.Th>Address</Table.Th>
-                <Table.Th>Stage</Table.Th>
+                <Table.Th>Date</Table.Th>
+                <Table.Th>Plot</Table.Th>
+                <Table.Th>Activity</Table.Th>
+                <Table.Th>Notes</Table.Th>
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {person.assignedPlots.length === 0 &&
+              {!history.isPlaceholderData && maintenanceRecords.records.length === 0 && (
                 <Table.Tr>
-                  <Table.Td colSpan={3}>
-                    No assigned plots.
+                  <Table.Td colSpan={4}>
+                    No participation history.
                   </Table.Td>
-                </Table.Tr>}
-              {person.assignedPlots.map((plot) => (
-                <Table.Tr key={plot.id}>
-                  <Table.Td>{plot.name || 'Unnamed Plot'}</Table.Td>
-                  <Table.Td>{plot.streetAddress || 'Not provided'}</Table.Td>
-                  <Table.Td>{plot.stage || 'Not provided'}</Table.Td>
+                </Table.Tr>
+              )}
+              {maintenanceRecords.records.map((record) => (
+                <Table.Tr key={record.id}>
+                  <Table.Td>{record.date || 'Not provided'}</Table.Td>
+                  <Table.Td>{record.plotName || record.plotStreetAddress || 'Not provided'}</Table.Td>
+                  <Table.Td>{record.activity.length ? record.activity.join(', ') : 'Not provided'}</Table.Td>
+                  <Table.Td>{record.notes || 'Not provided'}</Table.Td>
                 </Table.Tr>
               ))}
             </Table.Tbody>
           </Table>
         </Table.ScrollContainer>
+      )}
 
-        <Title order={2} mt='lg' mb='sm'>Participation History</Title>
-
-        {isHistoryLoading && <Loader />}
-
-        {isHistoryError && (
-          <Group>
-            <Text>Unable to load participation history.</Text>
-            <Button variant='default' onClick={() => refetchHistory()}>
-              Retry
-            </Button>
-          </Group>
-        )}
-
-        {maintenanceRecords && (
-          <Table.ScrollContainer>
-            <Table striped highlightOnHover>
-              <Table.Thead>
-                <Table.Tr>
-                  <Table.Th>Date</Table.Th>
-                  <Table.Th>Plot</Table.Th>
-                  <Table.Th>Activity</Table.Th>
-                  <Table.Th>Notes</Table.Th>
-                </Table.Tr>
-              </Table.Thead>
-              <Table.Tbody>
-                {maintenanceRecords.records.length === 0 && (
-                  <Table.Tr>
-                    <Table.Td colSpan={4}>
-                      No participation history.
-                    </Table.Td>
-                  </Table.Tr>
-                )}
-                {maintenanceRecords.records.map((record) => (
-                  <Table.Tr key={record.id}>
-                    <Table.Td>{record.date || 'Not provided'}</Table.Td>
-                    <Table.Td>{record.plotName || record.plotStreetAddress || 'Not provided'}</Table.Td>
-                    <Table.Td>{record.activity.length ? record.activity.join(', ') : 'Not provided'}</Table.Td>
-                    <Table.Td>{record.notes || 'Not provided'}</Table.Td>
-                  </Table.Tr>
-                ))}
-              </Table.Tbody>
-            </Table>
-          </Table.ScrollContainer>
-        )}
-
-        {(historyPage > 1 || (!isHistoryError && maintenanceRecords?.hasMore)) && (
-          <Group mt='md'>
-            {historyPage > 1
-              ? (
-                <Button
-                  component={Link}
-                  to={`?page=${historyPage - 1}`}
-                  variant='default'
-                >
-                  Previous
-                </Button>
-                )
-              : (
-                <Button disabled variant='default'>
-                  Previous
-                </Button>
-                )}
-
-            <Text>Page {historyPage}</Text>
-
-            {!isHistoryError && maintenanceRecords?.hasMore
-              ? (
-                <Button
-                  component={Link}
-                  to={`?page=${historyPage + 1}`}
-                  variant='default'
-                >
-                  Next
-                </Button>
-                )
-              : (
-                <Button disabled variant='default'>
-                  Next
-                </Button>
-                )}
-          </Group>
-        )}
-      </Container>
-    </>
+      <OffsetPagination
+        page={historyPage}
+        hasMore={!history.isPlaceholderData && Boolean(maintenanceRecords?.hasMore)}
+        getHref={(targetPage) => `?page=${targetPage}`}
+        linkState={peopleListState}
+      />
+    </Container>
   );
 }
 

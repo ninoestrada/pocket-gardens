@@ -23,7 +23,7 @@ Run the test cases. See the [authentication reference](../docs/authentication.md
 
 Requires `AIRTABLE_API_KEY` (scope `data.records:read`), `AIRTABLE_BASE_ID`, and `DATABASE_URL`.
 
-When importing Plots, Plants, or Maintenance Records (default), also requires S3 credentials so attachments are downloaded into `_uploads/` and attached with `setAsset` (same path as user pictures):
+When importing Plots, Plants, or Maintenance Records (default), also requires S3 credentials so attachments are downloaded into `_uploads/` and copied to their final S3 keys:
 
 - `AWS_S3_ACCESS_KEY_ID`
 - `AWS_S3_SECRET_ACCESS_KEY`
@@ -34,19 +34,23 @@ When importing Plots, Plants, or Maintenance Records (default), also requires S3
 ```bash
 npx prisma migrate deploy
 npm run airtable:import:dry   # report only (photo estimates work without DATABASE_URL; set it to refine skip counts)
-npm run airtable:import       # upsert into Postgres; photos → S3 via setAsset
-# Exceptional statuses require reviewed public-ID-to-stage mappings:
+npm run airtable:import       # upsert into Postgres; photos → S3
+# Exceptional statuses require reviewed Airtable record ID-to-stage mappings:
 npm run airtable:import:dry -- --plot-stage-resolutions=/path/to/resolutions.json
 ```
 
 Photos live on `PlotPhoto`, `PlantPhoto`, and `MaintenanceRecordPhoto` (many-to-one). Each row stores a filename; public URLs look like `/api/assets/plot_photos/{photoId}/file/{filename}` and are served via `GET /api/assets/*`. Plot API responses expose a single merged `Photos` array (Airtable `Photo` + `Photos`). Re-running import skips parents that already have photo rows. Plot lifecycle preflight runs before any writes in both import modes. Planted maps to active and Not Yet Planted to potential; existing stages are preserved. Other nonblank statuses require explicit per-plot stages, and Residents Declined also records permission as not granted. A dry run without DATABASE_URL validates source data only; provide DATABASE_URL to also check existing stages and permissions.
 
 Plot↔Neighborhood is many-to-many (`PlotNeighborhood`) because some Airtable plots link to multiple neighborhoods.
-API plot `id` is the Airtable record id when present; plots created via the API use a synthetic `pg_<uuid>` id. Internal UUIDs are also accepted on GET/PATCH.
+The API returns the Postgres UUID as the public ID for every plot. Existing Airtable record IDs and older synthetic `pg_…` IDs still resolve. Imports match records by `Plot.airtableId`. New app-created plots leave that column null.
 
 ## Plot submission API
 
-`POST /api/plots` requires a verified, unbanned account with the `user` or `admin` role. To test account-free creation locally, explicitly set both `NODE_ENV=development` and `ALLOW_ANONYMOUS_PLOT_SUBMISSION=true` in the server environment. Anonymous creation stays disabled in production even if the flag is set. `PATCH /api/plots/:id` remains administrator-only.
+`POST /api/plots` requires a verified, unbanned account with the `user` or `admin` role. To test account-free creation locally, explicitly set both `NODE_ENV=development` and `ALLOW_ANONYMOUS_PLOT_SUBMISSION=true` in the server environment. Anonymous creation stays disabled in production even if the flag is set.
+
+Plot creators can edit titles, location descriptions, and permission status, and fill blank public note fields. Contributors can edit public notes they authored. Administrators can edit any plot, including imports without a recorded author, and change its stage. Corrections preserve note authorship.
+
+The editor sends the original value of each changed field in `expectedValues`. A mismatch returns `409`.
 
 `GET /api/plots/capabilities` reports `canCreatePlot` and `canAssignCarers` for the current session. Use these capabilities to display the form entry and enable registered-user selection. Only active administrators can assign carers, including when anonymous development creation is enabled.
 
@@ -56,7 +60,7 @@ If a draft contains carers and the current session cannot assign them, the form 
 
 Creation requires `Location Description` and valid coordinates. `stage` defaults to `potential`; `permissionStatus` defaults to `unknown`. Permission is independent of garden stage. `firstPlanted` uses `YYYY-MM-DD` and can be set for active gardens. See `/api/reference` for the full field contract.
 
-Environmental notes can be included in normal plot submissions. Supplying the legacy `Seth's Notes` field, including an empty value, requires an administrator even when anonymous development creation is enabled. Existing legacy notes are retained.
+Garden care, additional permission, and environmental notes are public. Only active administrators can write `staffPermissionNotes` or read them through `GET /api/plots/:id/edit`. The [migration](prisma/migrations/20261126000000_plot_notes_and_authorship/migration.sql) renames the legacy `Seth's Notes` column to `gardenCareNote`. Airtable imports use the same destination.
 
 Map responses contain marker information and photos; detail responses add site facts and assigned volunteer display names. Private notes and volunteer contact details are excluded. `stage` replaces the legacy `Status` field, which is rejected on POST/PATCH and omitted from responses. Imported plots may have a null stage.
 
@@ -81,7 +85,7 @@ Development databases that applied the earlier foundation migrations need their 
 
 ### Migrate existing photos to S3
 
-If photos were imported earlier as JSON columns, re-fetch attachments from Airtable (CDN links expire), stage them in `_uploads/`, and attach rows with `setAsset`.
+If photos were imported earlier as JSON columns, re-fetch attachments from Airtable (CDN links expire), stage them in `_uploads/`, and copy them to their final S3 keys.
 
 ```bash
 npm run photos:migrate:dry          # report only

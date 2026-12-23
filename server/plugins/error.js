@@ -1,11 +1,25 @@
 import fp from 'fastify-plugin';
 import { StatusCodes } from 'http-status-codes';
 import { z } from 'zod';
+import { ValidationError } from '#lib/validation-error.js';
 
-/**
- * This plugin adds custom error handling for ZodError validation errors.
- *
- */
+function validationDetail (entry) {
+  const issue = entry?.params?.issue;
+  const pointer = entry?.instancePath;
+  let field;
+  if (Array.isArray(issue?.path)) {
+    field = issue.path[0];
+  } else if (typeof pointer === 'string' && pointer.startsWith('/')) {
+    // Ajv uses JSON Pointer, where even an empty segment is a valid field name.
+    field = pointer.split('/', 2)[1].replaceAll('~1', '/').replaceAll('~0', '~');
+  }
+  const message = issue?.message ?? entry?.message;
+  return {
+    path: String(field ?? entry?.params?.missingProperty ?? 'body'),
+    message: typeof message === 'string' && message ? message : 'Invalid value',
+  };
+}
+
 export default fp(async (fastify) => {
   fastify.decorate('ValidationErrorSchema', z.object({
     statusCode: z.number(),
@@ -15,19 +29,16 @@ export default fp(async (fastify) => {
     })),
   }));
   fastify.setErrorHandler(function (error, request, reply) {
-    if (error.validation) {
-      return reply.status(StatusCodes.UNPROCESSABLE_ENTITY).send({
-        statusCode: StatusCodes.UNPROCESSABLE_ENTITY,
-        errors: error.validation.map(({ params: { issue: { path, message } } }) => ({
-          path: path[0] ?? 'body',
-          message,
-        })),
-      });
+    let errors;
+    if (error instanceof ValidationError) {
+      errors = [{ path: String(error.path ?? 'body'), message: error.message }];
+    } else if (Array.isArray(error.validation) && error.validation.length) {
+      errors = error.validation.map(validationDetail);
+    } else {
+      // Fastify logs rethrown errors at the appropriate level.
+      throw error;
     }
-    // re-throw error to be handled by Fastify
-    if (process.env.NODE_ENV !== 'production') {
-      console.error(error);
-    }
-    throw error;
+    const statusCode = StatusCodes.UNPROCESSABLE_ENTITY;
+    return reply.code(statusCode).send({ statusCode, errors });
   });
 });

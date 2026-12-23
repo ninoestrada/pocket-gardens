@@ -1,11 +1,13 @@
-import { createPlant, PlantCreateFieldsSchema } from '#models/plant.js';
-import { activities, observations, today } from '#lib/maintenance-policy.js';
-import { errorCodes } from 'fastify';
 import { z } from 'zod';
 
-import { runPhotoHandlers, syncPhotos } from '#lib/photos.js';
+import { assetUrl } from '#lib/assets.js';
+import { activities, observations, today } from '#lib/maintenance-policy.js';
+import { offsetPaginationFields } from '#lib/offset-pagination.js';
+import { syncPhotos } from '#lib/photos.js';
 import { ExistingPhotoSchema, NewPhotoSchema, uniquePhotos } from '#lib/upload-policy.js';
-import MaintenanceRecordPhoto from '#models/maintenance-record-photo.js';
+import { ValidationError } from '#lib/validation-error.js';
+import { assertPlantsExist, createPlant, distinctPlantEntries, plantEntrySchema } from '#models/plant.js';
+import { derivePersonDisplayName } from '#models/person.js';
 
 const DateSchema = z.iso.date({ error: 'Invalid date' });
 const PlantQuantitySchema = z.number().int().positive().max(2147483647);
@@ -18,45 +20,29 @@ const ObservationsSchema = distinctOptions(z.enum(observations)).refine(
   'Nothing stood out cannot be combined with other observations'
 );
 
-const PlantInputSchema = z.strictObject({
-  plantId: z.string().uuid().optional(),
-  newPlant: PlantCreateFieldsSchema.pick({ plantName: true, commonName: true, latinName: true }).optional(),
-  quantity: PlantQuantitySchema.optional(),
-}).refine(({ plantId, newPlant }) => !!plantId !== !!newPlant, 'Select an existing plant or explicitly add a new plant');
+const PlantInputSchema = plantEntrySchema({ quantity: PlantQuantitySchema.optional() });
 
 const ExistingPlantRowSchema = z.strictObject({
-  id: z.string().uuid(),
+  id: z.uuid(),
   quantity: PlantQuantitySchema.nullable().optional(),
 });
 
-function distinctPlantEntries (schema) {
-  return z.array(schema).superRefine((plants, ctx) => {
-    const seen = new Set();
-    plants.forEach((entry, index) => {
-      const key = entry.id ? `row:${entry.id}` : entry.plantId || JSON.stringify(entry.newPlant);
-      if (seen.has(key)) ctx.addIssue({ code: 'custom', message: 'Duplicate plant', path: [index] });
-      seen.add(key);
-    });
-  });
-}
-
 export const MaintenanceRecordPhotoSchema = z.strictObject({
-  id: z.string().uuid(),
+  id: z.uuid(),
   url: z.string(),
 });
 
 export const MaintenanceRecordPlantSchema = z.strictObject({
-  id: z.string().uuid(),
-  plantId: z.string().uuid(),
+  id: z.uuid(),
+  plantId: z.uuid(),
   name: z.string().nullable(),
   quantity: z.number().int().nullable(),
 });
 
 export const MaintenanceRecordSchema = z.strictObject({
-  id: z.string().uuid(),
+  id: z.uuid(),
   observations: z.array(z.string()),
   credit: z.string(),
-  gardenId: z.string().nullable(),
   version: z.number().int(),
   editedAt: z.iso.datetime().nullable(),
   date: DateSchema.nullable(),
@@ -64,10 +50,10 @@ export const MaintenanceRecordSchema = z.strictObject({
   notes: z.string().nullable(),
   planting: z.string().nullable(),
   estNextVisit: DateSchema.nullable(),
-  plotId: z.string().uuid().nullable(),
+  plotId: z.uuid().nullable(),
   plotName: z.string().nullable(),
   plotStreetAddress: z.string().nullable(),
-  volunteerId: z.string().uuid().nullable(),
+  volunteerId: z.uuid().nullable(),
   plants: z.array(MaintenanceRecordPlantSchema),
   photos: z.array(MaintenanceRecordPhotoSchema),
   createdAt: z.iso.datetime(),
@@ -75,7 +61,7 @@ export const MaintenanceRecordSchema = z.strictObject({
 });
 
 export const MaintenanceRecordCreateSchema = z.strictObject({
-  submissionId: z.string().uuid(),
+  submissionId: z.uuid(),
   date: DateSchema.refine((value) => value <= today(), 'Choose a date no later than today'),
   activity: distinctOptions(z.enum(activities)).default([]),
   observations: ObservationsSchema.default([]),
@@ -95,7 +81,7 @@ export function hasMaintenanceContent (body) {
 
 export const MaintenanceRecordUpdateSchema = z.strictObject({
   version: z.number().int().positive(),
-  mutationId: z.string().uuid(),
+  mutationId: z.uuid(),
   date: DateSchema.refine((value) => value <= today(), 'Choose a date no later than today').optional(),
   activity: distinctOptions(z.string().trim().min(1)).optional(),
   observations: ObservationsSchema.optional(),
@@ -109,10 +95,9 @@ export const MaintenanceRecordUpdateSchema = z.strictObject({
 });
 
 export const MaintenanceRecordListQuerySchema = z.strictObject({
-  pageSize: z.coerce.number().int().min(1).max(100).optional(),
-  offset: z.coerce.number().int().nonnegative().optional(),
-  plotId: z.union([z.string().uuid(), z.string().regex(/^rec[A-Za-z0-9]+$/i), z.templateLiteral(['pg_', z.uuid()])]).optional(),
-  volunteerId: z.string().uuid().optional(),
+  ...offsetPaginationFields(),
+  plotId: z.union([z.uuid(), z.string().regex(/^rec[A-Za-z0-9]+$/i), z.templateLiteral(['pg_', z.uuid()])]).optional(),
+  volunteerId: z.uuid().optional(),
   from: DateSchema.optional(),
   to: DateSchema.optional(),
 }).refine(({ from, to }) => !from || !to || from <= to, {
@@ -126,7 +111,7 @@ export const MAINTENANCE_RECORD_SELECT = {
   creditKind: true,
   version: true,
   editedAt: true,
-  volunteer: { select: { name: true, firstName: true, lastName: true } },
+  volunteer: { select: { firstName: true, lastName: true } },
   date: true,
   activity: true,
   notes: true,
@@ -135,7 +120,6 @@ export const MAINTENANCE_RECORD_SELECT = {
   plotId: true,
   plot: {
     select: {
-      airtableId: true,
       name: true,
       streetAddress: true,
     },
@@ -166,7 +150,7 @@ function maintenanceCredit ({ creditKind, volunteer }) {
   if (creditKind === 'admin') return 'Pocket Gardens team';
   if (creditKind === 'community') return 'Community contributor';
   if (creditKind === 'anonymous') return 'Anonymous';
-  return volunteer?.name || [volunteer?.firstName, volunteer?.lastName].filter(Boolean).join(' ') || 'Contributor';
+  return derivePersonDisplayName(volunteer, 'Contributor');
 }
 
 export function formatMaintenanceRecord (record) {
@@ -174,7 +158,6 @@ export function formatMaintenanceRecord (record) {
   return {
     id: record.id,
     observations: record.observations,
-    gardenId: record.plot?.airtableId || null,
     credit: maintenanceCredit(record),
     version: record.version,
     editedAt: record.editedAt ? formatTimestamp(record.editedAt) : null,
@@ -189,7 +172,7 @@ export function formatMaintenanceRecord (record) {
     volunteerId: record.volunteerId,
     plants: record.plants.map(({ id, plantId, quantity, plant }) => ({ id, plantId, quantity, name: plant?.plantName || plant?.commonName || plant?.latinName || null })),
     photos: record.photos.flatMap((row) => {
-      const url = new MaintenanceRecordPhoto(row).fileUrl;
+      const url = assetUrl('maintenance_record_photos', row.id, 'file', row.file);
       return url ? [{ id: row.id, url }] : [];
     }),
     createdAt: formatTimestamp(record.createdAt),
@@ -218,29 +201,14 @@ export function maintenanceRecordFieldsFromBody (body) {
   return data;
 }
 
-function invalidLink (path, message) {
-  const error = errorCodes.FST_ERR_VALIDATION();
-  error.validation = [{ params: { issue: { path: [path], message } } }];
-  return error;
-}
-
-async function validateMaintenancePlantIds (tx, plants) {
-  const plantIds = plants.flatMap(({ plantId }) => plantId ? [plantId] : []);
-  if (plantIds.length && await tx.plant.count({
-    where: { id: { in: plantIds } },
-  }) !== plantIds.length) {
-    throw invalidLink('plants', 'Plant not found');
-  }
-}
-
 export async function syncMaintenanceRecordPlants (tx, recordId, plants, existing = []) {
-  await validateMaintenancePlantIds(tx, plants);
+  await assertPlantsExist(tx, plants, 'Plant not found');
   const existingById = new Map(existing.map((row) => [row.id, row]));
   const retainedPlantIds = new Set();
   for (const { id } of plants) {
     if (!id) continue;
     const row = existingById.get(id);
-    if (!row) throw invalidLink('plants', 'Plant row does not belong to this maintenance record');
+    if (!row) throw new ValidationError('plants', 'Plant row does not belong to this maintenance record');
     retainedPlantIds.add(row.plantId);
   }
 
@@ -253,7 +221,7 @@ export async function syncMaintenanceRecordPlants (tx, recordId, plants, existin
       rows.push({ id: row.id, maintenanceRecordId: recordId, plantId: row.plantId, quantity, slot });
       continue;
     }
-    if (retainedPlantIds.has(entry.plantId)) throw invalidLink('plants', 'Duplicate plant');
+    if (retainedPlantIds.has(entry.plantId)) throw new ValidationError('plants', 'Duplicate plant');
     const plantId = entry.plantId || (await createPlant(tx, entry.newPlant)).id;
     rows.push({ maintenanceRecordId: recordId, plantId, quantity: entry.quantity, slot });
   }
@@ -262,13 +230,13 @@ export async function syncMaintenanceRecordPlants (tx, recordId, plants, existin
 }
 
 export async function syncMaintenanceRecordPhotos (tx, recordId, photos, assetOptions) {
-  const handlers = await syncPhotos({
+  await syncPhotos({
     delegate: tx.maintenanceRecordPhoto,
-    PhotoClass: MaintenanceRecordPhoto,
+    table: 'maintenance_record_photos',
+    field: 'photos',
     parentFk: 'maintenanceRecordId',
     parentId: recordId,
     photos,
     assetOptions,
   });
-  await runPhotoHandlers(handlers);
 }

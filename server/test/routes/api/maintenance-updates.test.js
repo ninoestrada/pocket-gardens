@@ -14,7 +14,7 @@ const draft = (extra = {}) => ({ submissionId: crypto.randomUUID(), plotId: 'rec
 test('maintenance update workflows', async (t) => {
   const app = await build(t);
   let headers;
-  t.beforeEach(async () => { headers = await authenticate(app, 'admin.user@test.com', 'test'); });
+  t.beforeEach(async () => { headers = await authenticate(app, 'admin.user@test.com'); });
   const create = (payload) => app.inject({ method: 'POST', url: '/api/maintenance-records', headers, payload });
   const edit = (id, payload) => app.inject({ method: 'PATCH', url: `/api/maintenance-records/${id}`, headers, payload });
   const remove = (id, version) => app.inject({ method: 'DELETE', url: `/api/maintenance-records/${id}`, headers, payload: { version } });
@@ -315,7 +315,7 @@ test('maintenance update workflows', async (t) => {
   });
 
   await t.test('a verified contributor can add a photo update and only an administrator can delete it', async () => {
-    const contributor = await authenticate(app, 'regular.user@test.com', 'test');
+    const contributor = await authenticate(app, 'regular.user@test.com');
     const filename = `${crypto.randomUUID()}.jpg`;
     await upload([['640x480.jpg', filename]]);
     const response = await app.inject({
@@ -331,6 +331,34 @@ test('maintenance update workflows', async (t) => {
     assert.equal(denied.statusCode, 403);
     assert.equal((await app.inject({ url: `/api/maintenance-records/${id}` })).statusCode, 200);
     assert.equal((await remove(id, version)).statusCode, 204);
+  });
+
+  await t.test('anonymous development edits and deletes never inherit admin attribution', async (t) => {
+    const saved = (await create(draft())).json();
+    const url = `/api/maintenance-records/${saved.id}`;
+    const actor = async () => (await app.prisma.maintenanceRecord.findUniqueOrThrow({ where: { id: saved.id } })).lastChangedById;
+    const admin = await app.prisma.user.findUniqueOrThrow({ where: { email: 'admin.user@test.com' } });
+    const update = version => ({ version, mutationId: crypto.randomUUID(), notes: `Edit ${version}` });
+    assert.equal((await edit(saved.id, update(1))).statusCode, 200);
+    assert.equal(await actor(), admin.id);
+
+    const overrides = { NODE_ENV: 'development', ALLOW_ANONYMOUS_MAINTENANCE_WRITES: 'true' };
+    const previous = Object.fromEntries(Object.keys(overrides).map(key => [key, process.env[key]]));
+    t.after(() => {
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key];
+        else process.env[key] = value;
+      }
+    });
+    Object.assign(process.env, overrides);
+    assert.equal((await app.inject({ method: 'PATCH', url, payload: update(2) })).statusCode, 200);
+    assert.equal(await actor(), null);
+    assert.equal((await edit(saved.id, update(3))).statusCode, 200);
+    assert.equal(await actor(), admin.id);
+    const removed = await app.inject({ method: 'DELETE', url, payload: { version: 4 } });
+    assert.equal(removed.statusCode, 204);
+    assert.equal(removed.body, '');
+    assert.equal(await actor(), null);
   });
 
   await t.test('record deletion retains photos, hides staging copies, and never revives on create replay', async (t) => {

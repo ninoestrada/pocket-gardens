@@ -1,40 +1,28 @@
-import { useState } from 'react';
-import { Link, useLocation } from 'react-router';
-import { Anchor, Button, Container, Group, Loader, Table, Title } from '@mantine/core';
+import { Link, useSearchParams } from 'react-router';
+import { Anchor, Container, Group, Loader, Table, Title } from '@mantine/core';
 import { useQuery } from '@tanstack/react-query';
-import { Head } from '@unhead/react';
+import { useHead } from '@unhead/react';
 
-import Api from 'src/Api';
+import AdminQueryStatus from 'src/Admin/AdminQueryStatus';
+import { usersQueryOptions } from 'src/Users/user-queries';
 import Pagination from 'components/Pagination';
+import { parsePageParam } from 'src/Admin/admin-pagination';
 
 function AdminUsersList () {
-  const { search } = useLocation();
-  const params = new URLSearchParams(search);
-  const page = parseInt(params.get('page') ?? '1', 10);
-  const [lastPage, setLastPage] = useState(1);
+  useHead({ title: 'Manage Users' });
+  const [searchParams] = useSearchParams();
+  const page = parsePageParam(searchParams);
 
-  const { data: users, isLoading } = useQuery({
-    queryKey: ['users', page],
-    queryFn: async () => {
-      const response = await Api.users.index(page);
-      setLastPage(Api.calculateLastPage(response, page));
-      return response.data;
-    }
-  });
+  const query = useQuery(usersQueryOptions(page));
+  const { isLoading, isPlaceholderData } = query;
+  const results = query.isError ? undefined : query.data;
+  const users = results?.users;
 
   return (
-    <>
-      <Head>
-        <title>Manage Users</title>
-      </Head>
-      <Container>
-        <Title mb='md'>Manage Users</Title>
-        <Group mb='lg'>
-          <Button component={Link} to='/admin/invites/new'>
-            Invite a new User
-          </Button>
-        </Group>
-        <Title order={2}>Users</Title>
+    <Container>
+      <Title mb='md'>Manage Users</Title>
+      <AdminQueryStatus query={query} message='Unable to load users.' />
+      {!query.isError && (
         <Table.ScrollContainer>
           <Table striped highlightOnHover>
             <Table.Thead>
@@ -47,10 +35,16 @@ function AdminUsersList () {
               </Table.Tr>
             </Table.Thead>
             <Table.Tbody>
-              {isLoading &&
-                <Table.Td colSpan={5}>
-                  <Group justify='center' py='lg'><Loader /></Group>
-                </Table.Td>}
+              {isLoading && (
+                <Table.Tr>
+                  <Table.Td colSpan={5}>
+                    <Group justify='center' py='lg'><Loader /></Group>
+                  </Table.Td>
+                </Table.Tr>
+              )}
+              {!isPlaceholderData && users?.length === 0 && (
+                <Table.Tr><Table.Td colSpan={5}>No users found.</Table.Td></Table.Tr>
+              )}
               {!isLoading && users?.map((user) => (
                 <Table.Tr key={user.id}>
                   <Table.Td>{user.firstName}</Table.Td>
@@ -66,10 +60,10 @@ function AdminUsersList () {
               ))}
             </Table.Tbody>
           </Table>
-          <Pagination page={page} lastPage={lastPage} />
         </Table.ScrollContainer>
-      </Container>
-    </>
+      )}
+      {results && <Pagination disabled={isPlaceholderData} page={page} lastPage={results.lastPage} />}
+    </Container>
   );
 }
 export default AdminUsersList;
